@@ -350,14 +350,29 @@ app "my-service" version="1.0" {
 
 class TestCodeReviewFixes:
     def test_exports(self) -> None:
+        import pytest
         import kdlquery
 
-        assert "offset_to_position" in kdlquery.__all__
-        assert "TreeBuilder" in kdlquery.__all__
-        assert "AstBuilder" in kdlquery.__all__
-        assert "CstBuilder" in kdlquery.__all__
+        # Public API surface stays focused; low-level internals are omitted from __all__ and dir()
+        assert len(kdlquery.__all__) == 17
+        assert set(dir(kdlquery)) == set(kdlquery.__all__)
+        assert "KDL2CSTParser" not in kdlquery.__all__
+        assert "CSTDocument" not in kdlquery.__all__
+        assert "offset_to_position" not in kdlquery.__all__
+        assert "TreeBuilder" not in kdlquery.__all__
+        assert "AstBuilder" not in kdlquery.__all__
+        assert "CstBuilder" not in kdlquery.__all__
         assert "_Parser" not in kdlquery.__all__
+
+        # Low-level symbols remain lazily resolvable at runtime for backward compatibility
         assert callable(kdlquery.offset_to_position)
+        assert kdlquery.KDL2CSTParser is KDL2CSTParser
+        assert kdlquery.AstBuilder is AstBuilder
+        assert kdlquery.CstBuilder is CstBuilder
+        assert kdlquery.TreeBuilder is TreeBuilder
+        assert kdlquery.CSTDocument is CSTDocument
+        with pytest.raises(AttributeError):
+            getattr(kdlquery, "_nonexistent_symbol_xyz")
 
     def test_no_is_cst_builder_attribute_on_parser(self) -> None:
         src = 'node 123 key="val"'
