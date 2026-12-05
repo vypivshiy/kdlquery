@@ -5,10 +5,9 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-from .builder import AstBuilder as _AstBuilder
 from .dict_reader import DictReader
 from .document import KdlDocument
-from .parser import KDLLexer as _KDLLexer, _Parser
+from .parser import parse
 from .reader import (
     DiagnosticCollector,
     KdlNode,
@@ -23,36 +22,7 @@ from .reader import (
 from .selector import SelectorError
 from .types import KDLParseError, PARSE_ERROR_CODES, Position, Span
 
-
-def parse(source: str) -> KdlDocument:
-    """Parse a KDL 2.0 string into a mutable KdlDocument tree.
-
-    Comments and slashdashed (``/-``) nodes/arguments/properties are
-    discarded during parsing. Every returned ``KdlNode`` has its
-    ``parent`` and ``document`` back-references wired automatically.
-
-    For low-level source-span inspection of raw entries, use
-    :class:`kdlquery.parser.KDL2CSTParser` instead.
-
-    Args:
-        source: A valid KDL 2.0 document string.
-
-    Returns:
-        A mutable :class:`KdlDocument` ready for querying, navigation,
-        and serialization via :meth:`KdlDocument.to_kdl`.
-
-    Raises:
-        KDLParseError: If ``source`` violates KDL 2.0 syntax (inspect
-            ``err.code`` and ``err.hint`` for structured diagnostics).
-    """
-    lexer = _KDLLexer(source)
-    tokens = lexer.tokenize_raw()
-    builder = _AstBuilder()
-    p = _Parser(tokens, source=source, builder=builder, line_starts=lexer._line_starts)
-    return p.parse_document()
-
-
-# Public high-level API surface (17 symbols)
+# Public high-level API surface
 __all__ = [
     # Core Tree & Selectors
     "parse",

@@ -3,7 +3,7 @@ from __future__ import annotations
 from bisect import bisect_right
 import math
 import re
-from typing import Any, Generic, NamedTuple, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, NamedTuple, TypeVar, cast, overload
 
 from .builder import (
     AstBuilder,
@@ -13,6 +13,9 @@ from .builder import (
     _NULL_BUILDER,
     _NullBuilder,
 )
+
+if TYPE_CHECKING:
+    from .document import KdlDocument
 
 from .types import (
     CSTArgEntry,
@@ -901,6 +904,34 @@ class KDL2CSTParser:
         return p.parse_document()
 
 
+def parse(source: str) -> KdlDocument:
+    """Parse a KDL 2.0 string into a mutable KdlDocument tree.
+
+    Comments and slashdashed (``/-``) nodes/arguments/properties are
+    discarded during parsing. Every returned ``KdlNode`` has its
+    ``parent`` and ``document`` back-references wired automatically.
+
+    For low-level source-span inspection of raw entries, use
+    :class:`kdlquery.parser.KDL2CSTParser` instead.
+
+    Args:
+        source: A valid KDL 2.0 document string.
+
+    Returns:
+        A mutable :class:`KdlDocument` ready for querying, navigation,
+        and serialization via :meth:`KdlDocument.to_kdl`.
+
+    Raises:
+        KDLParseError: If ``source`` violates KDL 2.0 syntax (inspect
+            ``err.code`` and ``err.hint`` for structured diagnostics).
+    """
+    lexer = KDLLexer(source)
+    tokens = lexer.tokenize_raw()
+    builder = AstBuilder()
+    p = _Parser(tokens, source=source, builder=builder, line_starts=lexer._line_starts)
+    return p.parse_document()
+
+
 T = TypeVar("T")
 
 _VALUE_TOKEN_TYPES: frozenset[TokenType] = frozenset(
@@ -1403,4 +1434,5 @@ __all__ = [
     "_build_line_starts",
     "_offset_to_position",
     "offset_to_position",
+    "parse",
 ]
