@@ -14,9 +14,7 @@ import re
 from typing import Any
 
 from .document import KdlDocument
-from .parser import (
-    _BLOCK_COMMENT_SEARCH_RE,
-    _DISALLOWED_IDENT_CHARS,
+from ._syntax import (
     _NEWLINE_RE,
     _NEWLINES,
     _RESERVED_BARE_IDS,
@@ -32,6 +30,7 @@ from .reader import KdlNode, KdlValue
 from .types import KDLParseError, _SourceIndex
 
 # Character sets for O(1) membership checks
+_DISALLOWED_IDENT_CHARS: frozenset[str] = frozenset('\\/(){};[]"=#')
 _NON_IDENT_SET: frozenset[str] = (
     _DISALLOWED_IDENT_CHARS | _UNICODE_SPACES | _NEWLINES
 )
@@ -44,6 +43,7 @@ _DIGITS: frozenset[str] = frozenset("0123456789")
 _RADIX_PREFIXES: frozenset[str] = frozenset("xXoObB")
 
 # Small specialized compiled regexes (much faster than a 12-branch alternation)
+_BLOCK_COMMENT_SEARCH_RE = re.compile(r"/\*|\*/")
 _WS_MATCH = re.compile(
     r"[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+"
 ).match
@@ -113,6 +113,7 @@ _LINE_COMMENT_MATCH = re.compile(
     r"[^\n\r\u0085\u000b\u000c\u2028\u2029]*"
 ).match
 _SEP_CHAR_SEARCH = re.compile(r"[\n\r\u0085\u000b\u000c\u2028\u2029;]").search
+_MULTILINE_SCAN_SEARCH = re.compile(r'"""|\\').search
 
 # Fast KdlValue slot setters (bypass __setattr__ FrozenInstanceError without string lookup)
 _obj_new = object.__new__
@@ -313,10 +314,20 @@ def _read_quoted_or_multiline_string(
             )
 
         p = content_start
-        while p < src_len:
-            if source.startswith('"""', p):
-                content = source[content_start:p]
-                end_pos = p + 3
+        ml_search = _MULTILINE_SCAN_SEARCH
+        while True:
+            m = ml_search(source, p)
+            if m is None:
+                raise _make_err(
+                    source,
+                    pos,
+                    "Unterminated multiline string",
+                    "multiline-string/unterminated",
+                )
+            hit = m.start()
+            if source[hit] == '"':
+                content = source[content_start:hit]
+                end_pos = hit + 3
                 try:
                     value = _decode_multiline(content, is_raw=False)
                 except ValueError as exc:
@@ -325,28 +336,12 @@ def _read_quoted_or_multiline_string(
                     ) from exc
                 return value, end_pos
 
-            if source[p] == "\\":
-                res = _try_consume_escline(source, src_len, p)
-                if res is not None:
-                    p = res[0]
-                    continue
-                p += 1
-                if p < src_len:
-                    p += 1
-                continue
-
-            if source[p] == "\r" and p + 1 < src_len and source[p + 1] == "\n":
-                p += 2
-                continue
-
-            p += 1
-
-        raise _make_err(
-            source,
-            pos,
-            "Unterminated multiline string",
-            "multiline-string/unterminated",
-        )
+            # Backslash: either escline or escape sequence
+            res = _try_consume_escline(source, src_len, hit)
+            if res is not None:
+                p = res[0]
+            else:
+                p = hit + 2 if hit + 1 < src_len else src_len
 
     p = pos + 1
     while p < src_len:
@@ -429,8 +424,8 @@ def _read_raw_string(source: str, src_len: int, pos: int) -> tuple[str, int]:
 
     close_idx = source.find(closing, content_start)
     if qlen == 1:
-        nl_match = _NEWLINE_RE.search(source, content_start)
-        if nl_match is not None and (close_idx == -1 or nl_match.start() < close_idx):
+        end_bound = src_len if close_idx == -1 else close_idx
+        if _NEWLINE_RE.search(source, content_start, end_bound) is not None:
             raise _make_err(
                 source, pos, "Newline in single-quote raw string", "raw-string/newline"
             )

@@ -43,7 +43,7 @@ from ._fast_parser import (
     _read_type_annotation,
     _try_consume_escline,
 )
-from .parser import (
+from ._syntax import (
     _NEWLINE_RE,
     _NEWLINES,
     _RESERVED_BARE_IDS,

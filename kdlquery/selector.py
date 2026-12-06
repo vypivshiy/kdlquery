@@ -678,7 +678,7 @@ def _normalize_type_annotation(ann: str | None) -> str | None:
         or (s.startswith("'") and s.endswith("'"))
     ):
         if s.startswith('"'):
-            from .parser import _decode_quoted
+            from ._syntax import _decode_quoted
 
             try:
                 return _decode_quoted(s)

@@ -200,7 +200,6 @@ class _Keyword:
 # ---------------------------------------------------------------------------
 
 
-_obj_new = object.__new__
 _obj_setattr = object.__setattr__
 
 
@@ -249,24 +248,6 @@ class KdlValue:
         _obj_setattr(self, "_start_offset", 0)
         _obj_setattr(self, "_end_offset", 0)
         _obj_setattr(self, "_source_index", None)
-
-    @classmethod
-    def _from_offsets(
-        cls,
-        value: Any,
-        type_annotation: str | None,
-        start_offset: int,
-        end_offset: int,
-        source_index: _SourceIndex,
-    ) -> "KdlValue":
-        self = _obj_new(cls)
-        _obj_setattr(self, "value", value)
-        _obj_setattr(self, "type_annotation", type_annotation)
-        _obj_setattr(self, "_span", None)
-        _obj_setattr(self, "_start_offset", start_offset)
-        _obj_setattr(self, "_end_offset", end_offset)
-        _obj_setattr(self, "_source_index", source_index)
-        return self
 
     @property
     def span(self) -> Span:
@@ -1084,6 +1065,8 @@ class WalkContext(Generic[T_node]):
         Returns:
             List of processed child results produced by the Reader.
         """
+        if not self.node.children:
+            return []
         return self._walker.walk_children(self.node, self)
 
 
@@ -1230,29 +1213,26 @@ class Walker(Generic[T_node]):
             The processed result for this node.
         """
         _collector = collector if collector is not None else DiagnosticCollector()
-        _processed = processed if processed is not None else []
 
-        ctx = WalkContext[T_node](
-            node=node,
-            parent=parent,
-            index=index,
-            depth=depth,
-            _walker=self,
-            _collector=_collector,
+        ctx: WalkContext[T_node] = WalkContext(
+            node, parent, index, depth, self, _collector
         )
 
-        _collector.push(node.name)
+        segments = _collector._path_segments
+        segments.append(node.name)
         try:
-            result = self._reader.on_node(node, ctx)
-        except Exception as exc:
             if self._strict:
-                result = self._reader.error_node(node, str(exc), ctx)
+                try:
+                    result = self._reader.on_node(node, ctx)
+                except Exception as exc:
+                    result = self._reader.error_node(node, str(exc), ctx)
             else:
-                raise
+                result = self._reader.on_node(node, ctx)
         finally:
-            _collector.pop()
+            segments.pop()
 
-        _processed.append(result)
+        if processed is not None:
+            processed.append(result)
         return result
 
     def walk_children(
@@ -1271,21 +1251,18 @@ class Walker(Generic[T_node]):
         Returns:
             List of processed results for each child, in source order.
         """
+        children = parent.children
+        if not children:
+            return []
         collector = (
             parent_ctx._collector if parent_ctx is not None else DiagnosticCollector()
         )
         child_depth = (parent_ctx.depth + 1) if parent_ctx is not None else 1
         results: list[T_node] = []
+        walk = self.walk
 
-        for i, child in enumerate(parent.children):
-            self.walk(
-                node=child,
-                parent=parent,
-                index=i,
-                depth=child_depth,
-                processed=results,
-                collector=collector,
-            )
+        for i, child in enumerate(children):
+            walk(child, parent, i, child_depth, results, collector)
 
         return results
 
@@ -1319,20 +1296,15 @@ class Walker(Generic[T_node]):
             kdl_doc = KdlDocument.from_cst(document)
         else:
             kdl_doc = document
-            kdl_doc._wire_document_refs()
+            if any(n._document is not kdl_doc for n in kdl_doc.nodes):
+                kdl_doc._wire_document_refs()
 
         collector = DiagnosticCollector()
         results: list[T_node] = []
+        walk = self.walk
 
         for i, child in enumerate(kdl_doc.nodes):
-            self.walk(
-                node=child,
-                parent=None,
-                index=i,
-                depth=0,
-                processed=results,
-                collector=collector,
-            )
+            walk(child, None, i, 0, results, collector)
 
         return results, collector.diagnostics
 

@@ -48,13 +48,15 @@ class DictReader(Reader[Node, list[Node]]):
             A Node dict with unwrapped values and recursively
             processed children.
         """
-        child_nodes = ctx.walk_children()
-        return Node(
-            name=node.name,
-            args=tuple(a.value for a in node.args),
-            props={k: v.value for k, v in node.properties.items()},
-            children=child_nodes,
-        )
+        child_nodes = ctx.walk_children() if node.children else []
+        args = node.args
+        props = node.properties
+        return {
+            "name": node.name,
+            "args": tuple(a.value for a in args) if args else (),
+            "props": {k: v.value for k, v in props.items()} if props else {},
+            "children": child_nodes,
+        }
 
     def error_node(
         self,

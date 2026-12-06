@@ -137,14 +137,14 @@ class _SourceIndex:
         self._line_starts = line_starts
 
     def span_for(self, start: int, end: int) -> Span:
-        from . import parser as _parser_mod
+        from . import _syntax as _syntax_mod
 
         ls = self._line_starts
         if ls is None:
-            ls = _parser_mod._build_line_starts(self.source)
+            ls = _syntax_mod._build_line_starts(self.source)
             self._line_starts = ls
-        s_pos = _parser_mod.offset_to_position(ls, start)
-        e_pos = s_pos if end == start else _parser_mod.offset_to_position(ls, end)
+        s_pos = _syntax_mod.offset_to_position(ls, start)
+        e_pos = s_pos if end == start else _syntax_mod.offset_to_position(ls, end)
         return tuple.__new__(Span, (s_pos, e_pos))
 
 

@@ -27,7 +27,7 @@ import math
 import re
 from typing import TYPE_CHECKING
 
-from .parser import _RESERVED_BARE_IDS
+from ._syntax import _RESERVED_BARE_IDS
 from .reader import KdlValue, _Keyword
 
 if TYPE_CHECKING:
