@@ -1473,7 +1473,9 @@ class TestSelectorErrorsAndDetachedContext:
     ) -> None:
         assert doc.select("server:unknown-pseudo") == []
         assert doc.select("server[0=primary]") == doc.select('server[0="primary"]')
-        assert doc.select("route:nth-child(+2n+1)") == doc.select("route:nth-child(odd)")
+        assert doc.select("route:nth-child(+2n+1)") == doc.select(
+            "route:nth-child(odd)"
+        )
         assert doc.select("route:nth-child(n)") == doc.select("route")
         assert doc.select("route:nth-child(n-1)") == doc.select("route")
         assert doc.select("route:nth-child(n -1)") == doc.select("route")

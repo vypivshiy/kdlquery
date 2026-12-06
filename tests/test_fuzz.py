@@ -26,8 +26,7 @@ from kdlquery.types import CSTDocument, CSTNode
 
 _CORPUS_DIR = Path(__file__).parent / "kdl_test_cases" / "input"
 _CORPUS: list[str] = [
-    p.read_text(encoding="utf-8-sig")
-    for p in sorted(_CORPUS_DIR.glob("*.kdl"))
+    p.read_text(encoding="utf-8-sig") for p in sorted(_CORPUS_DIR.glob("*.kdl"))
 ]
 
 _UNICODE_SPACE_LIST = sorted(_UNICODE_SPACES)
@@ -225,10 +224,7 @@ def _mutated_kdl_source(draw: st.DrawFn) -> str:
         op = draw(st.sampled_from(["insert", "delete", "replace", "splice", "dup"]))
         idx = draw(st.integers(0, len(s)))
         if op == "insert":
-            tok = draw(
-                st.sampled_from(_KDL_MUTATION_TOKENS)
-                | st.text(max_size=4)
-            )
+            tok = draw(st.sampled_from(_KDL_MUTATION_TOKENS) | st.text(max_size=4))
             s = s[:idx] + tok + s[idx:]
         elif op == "delete" and s:
             end = draw(st.integers(idx, min(len(s), idx + 16)))
@@ -286,7 +282,9 @@ def _grammar_kdl_atom(draw: st.DrawFn) -> str:
         )
     )
     if kind == "bare":
-        return draw(st.sampled_from(["foo", "bar-baz", ".dot", "-dash", "+plus", "a1_2"]))
+        return draw(
+            st.sampled_from(["foo", "bar-baz", ".dot", "-dash", "+plus", "a1_2"])
+        )
     if kind == "quoted":
         inner = draw(
             st.sampled_from(
@@ -339,7 +337,9 @@ def _grammar_kdl_doc(draw: st.DrawFn, depth: int = 0) -> str:
         if draw(st.integers(0, 3)) == 0:
             type_tok = draw(st.sampled_from(["u8", "str", '"my type"']))
             parts.append(f"({type_tok})")
-        parts.append(draw(st.sampled_from(["node", "item", '"quoted node"', ".cls", "-n"])))
+        parts.append(
+            draw(st.sampled_from(["node", "item", '"quoted node"', ".cls", "-n"]))
+        )
 
         # Args & props
         for _ in range(draw(st.integers(0, 3))):
@@ -669,7 +669,7 @@ def test_fuzz_selector_algebraic_properties(
 
 @given(
     name=st.text(
-        st.sampled_from(list('abc><+~,[]:()"\'\\ \t-_0123')),
+        st.sampled_from(list("abc><+~,[]:()\"'\\ \t-_0123")),
         min_size=1,
         max_size=12,
     ),

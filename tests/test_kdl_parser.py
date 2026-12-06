@@ -862,11 +862,11 @@ class TestFastAndCstParserSlowPaths:
         [
             # Slashdashed nodes with type annotations, args, props, nested & slashdashed children
             '/- (t)"name" (a)1 #"raw"# k=(v)"val" /- "skip" /- sk=1 /- { inner 1; } { child 2 { leaf 3; }; }\nreal 1\n',
-            '/- node /* c */ \\\n    1 \\\n    k=2 \\\n    { a; b; }\nkept\n',
+            "/- node /* c */ \\\n    1 \\\n    k=2 \\\n    { a; b; }\nkept\n",
             'parent {\n    /- (t)child 1 k=2 { sub 3; }\n    /- "q" #"r"# #true #false #null #inf #-inf #nan\n    ok 42\n}\n',
             # Slashdashed children blocks before and after real children block (root + nested)
-            'a /- { x 1; } { y 2; } /- { z 3; }\n',
-            'p {\n    a /- { x 1; } { y 2; } /- { z 3; }\n    b /- { only_skipped; }\n}\n',
+            "a /- { x 1; } { y 2; } /- { z 3; }\n",
+            "p {\n    a /- { x 1; } { y 2; } /- { z 3; }\n    b /- { only_skipped; }\n}\n",
             # Inline block comments and esclines around every syntactic position
             '(/* c */ t /* c */) /* c */ "node" /* c */ (/* c */ u8 /* c */) /* c */ 1 /* c */ "k"=(/* c */ s /* c */) /* c */ "v" /* c */ {\n    /* c */ child /* c */ 2 /* c */;\n}\n',
             'node \\\n    (t)1 \\\n    k=(t)"v" \\\n    {\n        sub \\\n            a=1 \\\n            2\n    }\n',
@@ -877,11 +877,11 @@ class TestFastAndCstParserSlowPaths:
             # Non-ASCII identifiers, keys, values, and type annotations (root + nested)
             '(тип)узел (арг)значение ключ=(св)данные {\n    потомок "а" б=1.5 в=#true г=#false д=#null е=#inf ж=#-inf з=#nan\n}\n',
             # Signed/dotted non-numeric bare identifiers
-            '+foo -bar .baz +.qux -.quux --flag\n',
+            "+foo -bar .baz +.qux -.quux --flag\n",
             # Semicolon-separated single-line children & trailing comments
-            'a { b 1; c 2; d 3 } // trailing\n',
+            "a { b 1; c 2; d 3 } // trailing\n",
             # Slashdash before args and props with comments/newlines
-            'n /- /* c */ (t)1 /- /* c */ k=(t)2 3 k2=4\n',
+            "n /- /* c */ (t)1 /- /* c */ k=(t)2 3 k2=4\n",
         ],
     )
     def test_valid_slow_paths_parity(self, src: str) -> None:
