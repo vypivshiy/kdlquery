@@ -21,6 +21,7 @@ classes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import lru_cache
 import math
 import re
@@ -61,12 +62,19 @@ _BARE_IDENT_RE = re.compile(
 )
 
 
+_BARE_IDENT_TRUE: set[str] = set()
+
+
 @lru_cache(maxsize=4096)
 def _is_bare_ident(s: str) -> bool:
     """Return ``True`` if ``s`` can be emitted as a KDL identifier string."""
     if s in _RESERVED_BARE_IDS:
         return False
-    return _BARE_IDENT_RE.match(s) is not None
+    if _BARE_IDENT_RE.match(s) is not None:
+        if len(_BARE_IDENT_TRUE) < 8192:
+            _BARE_IDENT_TRUE.add(s)
+        return True
+    return False
 
 
 def _replace_escape_match(m: re.Match[str]) -> str:
@@ -183,91 +191,142 @@ def value_to_kdl(
     return body
 
 
-def _serialize_node_into(
-    node: "KdlNode",
-    depth: int,
+_DEFAULT_INDENTS: tuple[str, ...] = tuple("    " * i for i in range(32))
+
+
+def _make_emitter(
     indent_str: str,
     out: list[str],
-    *,
-    force_children_block: bool,
-    indent_head: bool,
-) -> None:
-    """Append rendered lines for a single KdlNode into ``out``."""
-    prefix = indent_str * depth if depth else ""
-    parts: list[str] = []
-    append = parts.append
-    if node.type_annotation:
-        append(node.type_annotation)
+) -> Callable[["KdlNode", int], None]:
+    """Build fast single-buffer recursive node emitters."""
+    out_append = out.append
+    bare_true = _BARE_IDENT_TRUE
+    is_bare_ident = _is_bare_ident
+    escape_quoted = _escape_quoted
+    serialize_multiline = _serialize_multiline
+    serialize_raw_value = _serialize_raw_value
+    isfinite = math.isfinite
+    _type = type
+    _str = str
+    _int = int
+    _bool = bool
+    _float = float
 
-    name = node.name
-    if "\n" not in name and _is_bare_ident(name):
-        append(name)
-    else:
-        append(_serialize_string_body(name, depth, indent_str))
+    # Pre-cache indentation strings for common depths (0..31)
+    indents: tuple[str, ...] | list[str] = (
+        _DEFAULT_INDENTS if indent_str == "    " else [indent_str * i for i in range(32)]
+    )
 
-    val_depth = depth + 1
-    for arg in node.args:
-        raw = arg.value
-        t = type(raw)
-        if t is str:
-            body = (
-                raw
-                if ("\n" not in raw and _is_bare_ident(raw))
-                else _serialize_string_body(raw, val_depth, indent_str)
-            )
-        elif t is int:
-            body = str(raw)
-        elif t is bool:
-            body = "#true" if raw else "#false"
-        elif raw is None:
-            body = "#null"
-        elif t is float:
-            body = _serialize_float(raw)
+    def _emit_line(node: "KdlNode", depth: int) -> None:
+        try:
+            prefix = indents[depth]
+        except IndexError:
+            prefix = indent_str * depth
+
+        name = node.name
+        if name in bare_true or is_bare_ident(name):
+            name_str = name
+        elif "\n" in name:
+            name_str = serialize_multiline(name, depth, indent_str)
         else:
-            body = _serialize_raw_value(raw, val_depth, indent_str)
-        ta = arg.type_annotation
-        append(f"{ta} {body}" if ta else body)
+            name_str = escape_quoted(name)
 
-    for key, val in node.properties.items():
-        key_str = key if _is_bare_ident(key) else _escape_quoted(key)
-        raw = val.value
-        t = type(raw)
-        if t is str:
-            body = (
-                raw
-                if ("\n" not in raw and _is_bare_ident(raw))
-                else _serialize_string_body(raw, val_depth, indent_str)
-            )
-        elif t is int:
-            body = str(raw)
-        elif t is bool:
-            body = "#true" if raw else "#false"
-        elif raw is None:
-            body = "#null"
-        elif t is float:
-            body = _serialize_float(raw)
+        node_ta = node.type_annotation
+        if depth:
+            out_append(f"{prefix}{node_ta} {name_str}" if node_ta else f"{prefix}{name_str}")
         else:
-            body = _serialize_raw_value(raw, val_depth, indent_str)
-        ta = val.type_annotation
-        append(f"{key_str}={ta} {body}" if ta else f"{key_str}={body}")
+            out_append(f"{node_ta} {name_str}" if node_ta else name_str)
 
-    head = (prefix + " ".join(parts)) if indent_head else " ".join(parts)
-    children = node.children
-    if not children:
-        out.append(f"{head} {{}}" if force_children_block else head)
-        return
+        val_depth = depth + 1
 
-    out.append(f"{head} {{")
-    for child in children:
-        _serialize_node_into(
-            child,
-            val_depth,
-            indent_str,
-            out,
-            force_children_block=False,
-            indent_head=True,
-        )
-    out.append(f"{prefix}}}")
+        args = node.args
+        if args:
+            for arg in args:
+                raw = arg.value
+                ta = arg.type_annotation
+                t = _type(raw)
+                if t is _str:
+                    if raw in bare_true or is_bare_ident(raw):
+                        body = raw
+                    elif "\n" in raw:
+                        body = serialize_multiline(raw, val_depth, indent_str)
+                    else:
+                        body = escape_quoted(raw)
+                    out_append(f" {ta} {body}" if ta else f" {body}")
+                elif t is _int:
+                    out_append(f" {ta} {raw}" if ta else f" {raw}")
+                elif t is _bool:
+                    if ta:
+                        out_append(f" {ta} #true" if raw else f" {ta} #false")
+                    else:
+                        out_append(" #true" if raw else " #false")
+                elif raw is None:
+                    out_append(f" {ta} #null" if ta else " #null")
+                elif t is _float:
+                    if isfinite(raw):
+                        out_append(f" {ta} {raw!r}" if ta else f" {raw!r}")
+                    else:
+                        body = "#nan" if raw != raw else ("#inf" if raw > 0 else "#-inf")
+                        out_append(f" {ta} {body}" if ta else f" {body}")
+                else:
+                    body = serialize_raw_value(raw, val_depth, indent_str)
+                    out_append(f" {ta} {body}" if ta else f" {body}")
+
+        props = node.properties
+        if props:
+            for key, val in props.items():
+                key_str = (
+                    key if (key in bare_true or is_bare_ident(key)) else escape_quoted(key)
+                )
+                raw = val.value
+                ta = val.type_annotation
+                t = _type(raw)
+                if t is _str:
+                    if raw in bare_true or is_bare_ident(raw):
+                        body = raw
+                    elif "\n" in raw:
+                        body = serialize_multiline(raw, val_depth, indent_str)
+                    else:
+                        body = escape_quoted(raw)
+                    out_append(f" {key_str}={ta} {body}" if ta else f" {key_str}={body}")
+                elif t is _int:
+                    out_append(f" {key_str}={ta} {raw}" if ta else f" {key_str}={raw}")
+                elif t is _bool:
+                    if ta:
+                        out_append(
+                            f" {key_str}={ta} #true" if raw else f" {key_str}={ta} #false"
+                        )
+                    else:
+                        out_append(f" {key_str}=#true" if raw else f" {key_str}=#false")
+                elif raw is None:
+                    out_append(f" {key_str}={ta} #null" if ta else f" {key_str}=#null")
+                elif t is _float:
+                    if isfinite(raw):
+                        out_append(
+                            f" {key_str}={ta} {raw!r}" if ta else f" {key_str}={raw!r}"
+                        )
+                    else:
+                        body = "#nan" if raw != raw else ("#inf" if raw > 0 else "#-inf")
+                        out_append(
+                            f" {key_str}={ta} {body}" if ta else f" {key_str}={body}"
+                        )
+                else:
+                    body = serialize_raw_value(raw, val_depth, indent_str)
+                    out_append(
+                        f" {key_str}={ta} {body}" if ta else f" {key_str}={body}"
+                    )
+
+        children = node.children
+        if not children:
+            out_append("\n")
+            return
+
+        out_append(" {\n")
+        for child in children:
+            _emit_line(child, val_depth)
+        out_append(f"{prefix}}}\n")
+
+    return _emit_line
 
 
 def _serialize_node(
@@ -279,15 +338,22 @@ def _serialize_node(
 ) -> str:
     """Render a single KdlNode (no trailing newline)."""
     out: list[str] = []
-    _serialize_node_into(
-        node,
-        depth,
-        indent_str,
-        out,
-        force_children_block=force_children_block,
-        indent_head=False,
-    )
-    return "\n".join(out)
+    emit = _make_emitter(indent_str, out)
+    emit(node, depth)
+    # Strip leading indent from the root node head (when depth > 0)
+    if depth and out:
+        prefix = indent_str * depth
+        if out[0].startswith(prefix):
+            out[0] = out[0][len(prefix) :]
+    # Strip the single trailing newline and honor force_children_block
+    if not node.children:
+        if force_children_block:
+            out[-1] = " {}"
+        else:
+            out.pop()
+    else:
+        out[-1] = out[-1][:-1]
+    return "".join(out)
 
 
 def node_to_kdl(
@@ -332,20 +398,14 @@ def doc_to_kdl(doc: "KdlDocument", *, indent_str: str = "    ") -> str:
     Returns:
         KDL 2.0 representation of the document.
     """
-    if not doc.nodes:
+    nodes = doc.nodes
+    if not nodes:
         return ""
     out: list[str] = []
-    for n in doc.nodes:
-        _serialize_node_into(
-            n,
-            0,
-            indent_str,
-            out,
-            force_children_block=False,
-            indent_head=False,
-        )
-    out.append("")
-    return "\n".join(out)
+    emit = _make_emitter(indent_str, out)
+    for n in nodes:
+        emit(n, 0)
+    return "".join(out)
 
 
 __all__ = [
