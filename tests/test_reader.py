@@ -1,16 +1,16 @@
 import pytest
 
 from kdlquery import (
-    KDL2CSTParser,
+    DictReader,
     KdlDocument,
     KdlNode,
     KdlValue,
-    DictReader,
     WalkContext,
     parse,
     parse_into,
 )
 from kdlquery.dict_reader import Node
+from kdlquery.parser import KDL2CSTParser
 
 
 # ---------------------------------------------------------------------------

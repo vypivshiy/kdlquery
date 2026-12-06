@@ -820,9 +820,9 @@ class TestPublicExportsAndLazySpans:
         assert "offset_to_position" not in kdlquery.__all__
 
         # Low-level CST symbols remain lazily resolvable at runtime for backward compatibility
-        assert callable(kdlquery.offset_to_position)
-        assert kdlquery.KDL2CSTParser is KDL2CSTParser
-        assert kdlquery.CSTDocument is CSTDocument
+        assert callable(kdlquery.offset_to_position)  # type: ignore[attr-defined]
+        assert kdlquery.KDL2CSTParser is KDL2CSTParser  # type: ignore[attr-defined]
+        assert kdlquery.CSTDocument is CSTDocument  # type: ignore[attr-defined]
         with pytest.raises(AttributeError):
             getattr(kdlquery, "_nonexistent_symbol_xyz")
 

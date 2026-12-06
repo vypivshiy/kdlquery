@@ -1,6 +1,7 @@
 import pytest
 
-from kdlquery import KDL2CSTParser, KdlDocument, KdlNode, parse
+from kdlquery import KdlDocument, KdlNode, parse
+from kdlquery.parser import KDL2CSTParser
 
 
 # ---------------------------------------------------------------------------

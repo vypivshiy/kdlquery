@@ -5,7 +5,8 @@ import time
 import pytest
 
 import kdlquery
-from kdlquery import KdlDocument, KDL2CSTParser
+from kdlquery import KdlDocument
+from kdlquery.parser import KDL2CSTParser
 
 # Reusable synthetic template containing a rich, realistic mix of KDL 2.0 constructs:
 # - Type annotations on nodes, arguments, and properties

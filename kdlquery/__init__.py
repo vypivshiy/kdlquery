@@ -45,7 +45,9 @@ __all__ = [
     "Position",
 ]
 
-# Low-level CST symbols kept accessible at runtime for backward compatibility
+# Low-level CST symbols kept accessible at runtime for backward compatibility.
+# Prefer importing directly from submodules (e.g. `from kdlquery.parser import KDL2CSTParser`,
+# `from kdlquery.types import CSTDocument`) — top-level access is not exposed to static type checkers.
 _LOWLEVEL_EXPORTS: dict[str, str] = {
     # kdlquery.types
     "CSTArgEntry": ".types",
