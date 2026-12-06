@@ -21,6 +21,7 @@ classes.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 import re
 from typing import TYPE_CHECKING
@@ -60,6 +61,7 @@ _BARE_IDENT_RE = re.compile(
 )
 
 
+@lru_cache(maxsize=4096)
 def _is_bare_ident(s: str) -> bool:
     """Return ``True`` if ``s`` can be emitted as a KDL identifier string."""
     if s in _RESERVED_BARE_IDS:
@@ -181,6 +183,93 @@ def value_to_kdl(
     return body
 
 
+def _serialize_node_into(
+    node: "KdlNode",
+    depth: int,
+    indent_str: str,
+    out: list[str],
+    *,
+    force_children_block: bool,
+    indent_head: bool,
+) -> None:
+    """Append rendered lines for a single KdlNode into ``out``."""
+    prefix = indent_str * depth if depth else ""
+    parts: list[str] = []
+    append = parts.append
+    if node.type_annotation:
+        append(node.type_annotation)
+
+    name = node.name
+    if "\n" not in name and _is_bare_ident(name):
+        append(name)
+    else:
+        append(_serialize_string_body(name, depth, indent_str))
+
+    val_depth = depth + 1
+    for arg in node.args:
+        raw = arg.value
+        t = type(raw)
+        if t is str:
+            body = (
+                raw
+                if ("\n" not in raw and _is_bare_ident(raw))
+                else _serialize_string_body(raw, val_depth, indent_str)
+            )
+        elif t is int:
+            body = str(raw)
+        elif t is bool:
+            body = "#true" if raw else "#false"
+        elif raw is None:
+            body = "#null"
+        elif t is float:
+            body = _serialize_float(raw)
+        else:
+            body = _serialize_raw_value(raw, val_depth, indent_str)
+        ta = arg.type_annotation
+        append(f"{ta} {body}" if ta else body)
+
+    for key, val in node.properties.items():
+        key_str = key if _is_bare_ident(key) else _escape_quoted(key)
+        raw = val.value
+        t = type(raw)
+        if t is str:
+            body = (
+                raw
+                if ("\n" not in raw and _is_bare_ident(raw))
+                else _serialize_string_body(raw, val_depth, indent_str)
+            )
+        elif t is int:
+            body = str(raw)
+        elif t is bool:
+            body = "#true" if raw else "#false"
+        elif raw is None:
+            body = "#null"
+        elif t is float:
+            body = _serialize_float(raw)
+        else:
+            body = _serialize_raw_value(raw, val_depth, indent_str)
+        ta = val.type_annotation
+        append(f"{key_str}={ta} {body}" if ta else f"{key_str}={body}")
+
+    head = (prefix + " ".join(parts)) if indent_head else " ".join(parts)
+    children = node.children
+    if not children:
+        out.append(f"{head} {{}}" if force_children_block else head)
+        return
+
+    out.append(f"{head} {{")
+    for child in children:
+        _serialize_node_into(
+            child,
+            val_depth,
+            indent_str,
+            out,
+            force_children_block=False,
+            indent_head=True,
+        )
+    out.append(f"{prefix}}}")
+
+
 def _serialize_node(
     node: "KdlNode",
     depth: int,
@@ -189,38 +278,16 @@ def _serialize_node(
     force_children_block: bool,
 ) -> str:
     """Render a single KdlNode (no trailing newline)."""
-    parts: list[str] = []
-    if node.type_annotation:
-        parts.append(node.type_annotation)
-    parts.append(_serialize_string_body(node.name, depth, indent_str))
-    for arg in node.args:
-        parts.append(value_to_kdl(arg, indent=depth + 1, indent_str=indent_str))
-    for key, val in node.properties.items():
-        key_str = key if _is_bare_ident(key) else _escape_quoted(key)
-        parts.append(
-            f"{key_str}={value_to_kdl(val, indent=depth + 1, indent_str=indent_str)}"
-        )
-    head = " ".join(parts)
-
-    has_children = bool(node.children)
-    if not has_children and not force_children_block:
-        return head
-    if not has_children:
-        return f"{head} {{}}"
-
-    inner = indent_str * (depth + 1)
-    closer = indent_str * depth
-    child_lines = [
-        _serialize_node(
-            child,
-            depth + 1,
-            indent_str,
-            force_children_block=False,
-        )
-        for child in node.children
-    ]
-    body = "\n".join(inner + line for line in child_lines)
-    return f"{head} {{\n{body}\n{closer}}}"
+    out: list[str] = []
+    _serialize_node_into(
+        node,
+        depth,
+        indent_str,
+        out,
+        force_children_block=force_children_block,
+        indent_head=False,
+    )
+    return "\n".join(out)
 
 
 def node_to_kdl(
@@ -267,8 +334,18 @@ def doc_to_kdl(doc: "KdlDocument", *, indent_str: str = "    ") -> str:
     """
     if not doc.nodes:
         return ""
-    body = "\n".join(node_to_kdl(n, indent=0, indent_str=indent_str) for n in doc.nodes)
-    return body + "\n"
+    out: list[str] = []
+    for n in doc.nodes:
+        _serialize_node_into(
+            n,
+            0,
+            indent_str,
+            out,
+            force_children_block=False,
+            indent_head=False,
+        )
+    out.append("")
+    return "\n".join(out)
 
 
 __all__ = [

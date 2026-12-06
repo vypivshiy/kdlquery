@@ -12,6 +12,7 @@ from .builder import (
     _EMPTY_SPAN,
     _NULL_BUILDER,
     _NullBuilder,
+    _make_kdl_value,
 )
 
 if TYPE_CHECKING:
@@ -91,21 +92,24 @@ def _build_line_starts(source: str) -> list[int]:
     return [0] + [m.end() for m in _NEWLINE_RE.finditer(source)]
 
 
-def _offset_to_position(line_starts: list[int], offset: int) -> Position:
-    line_idx = max(0, bisect_right(line_starts, offset) - 1)
-    line = line_idx + 1
-    col = offset - line_starts[line_idx] + 1
-    return Position(offset=offset, line=line, column=col)
+_new_tuple = tuple.__new__
 
 
 def offset_to_position(line_starts: list[int], offset: int) -> Position:
-    return _offset_to_position(line_starts, offset)
+    line_idx = bisect_right(line_starts, offset) - 1
+    if line_idx < 0:
+        line_idx = 0
+    return _new_tuple(
+        Position, (offset, line_idx + 1, offset - line_starts[line_idx] + 1)
+    )
+
+
+_offset_to_position = offset_to_position
 
 
 def _validate_source(source: str, line_starts: list[int]) -> None:
     m = _DISALLOWED_RE.search(source)
-    has_bom = "\ufeff" in source[1:]
-    bom_offset = source.find("\ufeff", 1) if has_bom else -1
+    bom_offset = source.find("\ufeff", 1)
 
     if bom_offset != -1 and (m is None or bom_offset < m.start()):
         pos = _offset_to_position(line_starts, bom_offset)
@@ -171,19 +175,22 @@ _IDENT_PATTERN = (
     rf"(?:[^0-9+\-.{_NON_IDENT_CHARS}]|\.(?![0-9])|[+-](?![0-9]|\.[0-9])){_IDENT_CHAR}*"
 )
 
-_MASTER_RE = re.compile(
-    rf"(?P<WS>{_UNICODE_SPACES_PATTERN})"
-    rf"|(?P<NL>{_NEWLINE_PATTERN})"
-    rf"|(?P<SLASHDASH>{_SLASHDASH_PATTERN})"
-    rf"|(?P<DELIM>{_DELIM_PATTERN})"
-    rf"|(?P<LINE_COMMENT>{_LINE_COMMENT_PATTERN})"
-    rf"|(?P<STR>{_STRING_PATTERN})"
-    rf"|(?P<NUM_HEX>{_HEX_PATTERN})"
-    rf"|(?P<NUM_OCT>{_OCT_PATTERN})"
-    rf"|(?P<NUM_BIN>{_BIN_PATTERN})"
-    rf"|(?P<NUM_DEC>{_DECIMAL_PATTERN})"
-    rf"|(?P<HASH_KW>{_HASH_KW_PATTERN})"
-    rf"|(?P<IDENT>{_IDENT_PATTERN})"
+_WS_RE = re.compile(_UNICODE_SPACES_PATTERN)
+
+_TOKEN_SCAN_RE = re.compile(
+    rf"(?:{_UNICODE_SPACES_PATTERN})?(?:"
+    rf"({_IDENT_PATTERN})"  # 1: IDENT
+    rf"|({_DELIM_PATTERN})"  # 2: DELIM
+    rf"|({_STRING_PATTERN})"  # 3: STR
+    rf"|({_NEWLINE_PATTERN})"  # 4: NL
+    rf"|({_HEX_PATTERN})"  # 5: NUM_HEX
+    rf"|({_OCT_PATTERN})"  # 6: NUM_OCT
+    rf"|({_BIN_PATTERN})"  # 7: NUM_BIN
+    rf"|({_DECIMAL_PATTERN})"  # 8: NUM_DEC
+    rf"|({_HASH_KW_PATTERN})"  # 9: HASH_KW
+    rf"|({_LINE_COMMENT_PATTERN})"  # 10: LINE_COMMENT
+    rf"|({_SLASHDASH_PATTERN})"  # 11: SLASHDASH
+    rf")"
 )
 
 _DELIM_MAP: dict[str, TokenType] = {
@@ -467,42 +474,135 @@ class KDLLexer:
         source = self.source
         src_len = len(source)
         tokens: list[RawToken] = []
+        append = tokens.append
+        finditer = _TOKEN_SCAN_RE.finditer
+        ws_match = _WS_RE.match
+        new_tuple = _new_tuple
+        raw_tok_cls = RawToken
+        delim_map = _DELIM_MAP
+        hash_kw_vals = _HASH_KW_VALS
+        reserved = _RESERVED_BARE_IDS
+        decode_quoted = _decode_quoted
+        parse_int_like = _parse_int_like
+        is_ident_continue = _is_ident_continue
+        tt_newline = TokenType.NEWLINE
+        tt_string = TokenType.STRING
+        tt_number = TokenType.NUMBER
+        tt_ident = TokenType.IDENT
+        tt_slashdash = TokenType.SLASHDASH
+        pending_escline = False
         self._pending_escline = False
         pos = 0
 
         while pos < src_len:
-            m = _MASTER_RE.match(source, pos)
-            if m is not None:
-                grp = m.lastgroup
+            for m in finditer(source, pos):
+                if m.start() != pos:
+                    break
+                idx = m.lastindex
+                tok_start = m.start(idx)  # type: ignore[arg-type]
                 end = m.end()
 
-                if grp == "WS":
+                if idx == 1:  # IDENT
+                    raw = m.group(1)
+                    if raw in reserved:
+                        pos_obj = offset_to_position(self._line_starts, tok_start)
+                        raise KDLParseError(
+                            f"Reserved identifier {raw!r} is not valid as a bare identifier in KDL2",
+                            line=pos_obj.line,
+                            col=pos_obj.column,
+                            code="reserved-bare-identifier",
+                        )
+                    pending_escline = False
+                    append(
+                        new_tuple(raw_tok_cls, (tt_ident, raw, raw, tok_start, end))
+                    )
                     pos = end
-                    continue
-
-                if grp == "NL":
-                    raw = m.group(0)
-                    tokens.append(RawToken(TokenType.NEWLINE, raw, "\n", pos, end))
+                elif idx == 2:  # DELIM
+                    raw = m.group(2)
+                    pending_escline = False
+                    append(
+                        new_tuple(
+                            raw_tok_cls,
+                            (delim_map[raw], raw, raw, tok_start, end),
+                        )
+                    )
                     pos = end
-                    continue
-
-                if grp == "DELIM":
-                    raw = m.group(0)
-                    typ = _DELIM_MAP[raw]
-                    self._pending_escline = False
-                    tokens.append(RawToken(typ, raw, raw, pos, end))
+                elif idx == 3:  # STR
+                    raw = m.group(3)
+                    if "\\" not in raw:
+                        str_val = raw[1:-1]
+                    else:
+                        try:
+                            str_val = decode_quoted(raw)
+                        except ValueError as exc:
+                            pos_obj = offset_to_position(
+                                self._line_starts, tok_start
+                            )
+                            raise KDLParseError(
+                                str(exc),
+                                line=pos_obj.line,
+                                col=pos_obj.column,
+                                code="quoted-string/decode",
+                            ) from exc
+                    pending_escline = False
+                    append(
+                        new_tuple(
+                            raw_tok_cls, (tt_string, raw, str_val, tok_start, end)
+                        )
+                    )
                     pos = end
-                    continue
-
-                if grp == "SLASHDASH":
-                    self._pending_escline = False
-                    tokens.append(RawToken(TokenType.SLASHDASH, "/-", "/-", pos, end))
+                elif idx == 4:  # NL
+                    append(
+                        new_tuple(
+                            raw_tok_cls,
+                            (tt_newline, m.group(4), "\n", tok_start, end),
+                        )
+                    )
                     pos = end
-                    continue
-
-                if grp == "LINE_COMMENT":
-                    if self._pending_escline:
-                        pos_obj = _offset_to_position(self._line_starts, pos)
+                elif idx == 8:  # NUM_DEC
+                    raw = m.group(8)
+                    if end < src_len and is_ident_continue(source[end]):
+                        pos_obj = offset_to_position(self._line_starts, tok_start)
+                        raise KDLParseError(
+                            f"Invalid number: {raw!r} immediately followed by {source[end]!r}",
+                            line=pos_obj.line,
+                            col=pos_obj.column,
+                            code="number/invalid-trailing",
+                        )
+                    clean = raw.replace("_", "") if "_" in raw else raw
+                    num_val: int | float = (
+                        float(clean)
+                        if ("." in clean or "e" in clean or "E" in clean)
+                        else int(clean)
+                    )
+                    pending_escline = False
+                    append(
+                        new_tuple(
+                            raw_tok_cls, (tt_number, raw, num_val, tok_start, end)
+                        )
+                    )
+                    pos = end
+                elif idx == 9:  # HASH_KW
+                    raw = m.group(9)
+                    if end < src_len and is_ident_continue(source[end]):
+                        pos_obj = offset_to_position(self._line_starts, tok_start)
+                        raise KDLParseError(
+                            f"Unexpected character {raw[0]!r}",
+                            line=pos_obj.line,
+                            col=pos_obj.column,
+                            code="unexpected-character",
+                        )
+                    kw_typ, kw_val = hash_kw_vals[raw]
+                    pending_escline = False
+                    append(
+                        new_tuple(
+                            raw_tok_cls, (kw_typ, raw, kw_val, tok_start, end)
+                        )
+                    )
+                    pos = end
+                elif idx == 10:  # LINE_COMMENT
+                    if pending_escline:
+                        pos_obj = offset_to_position(self._line_starts, tok_start)
                         raise KDLParseError(
                             "Single-line comment '//' cannot follow an escline '\\' across lines "
                             "because it silently terminates the node in KDL. Use block comments '/* ... */', "
@@ -512,84 +612,58 @@ class KDLLexer:
                             code="escline-comment-continuation",
                         )
                     pos = end
-                    continue
-
-                if grp == "STR":
-                    raw = m.group(0)
-                    try:
-                        str_val = _decode_quoted(raw)
-                    except ValueError as exc:
-                        pos_obj = _offset_to_position(self._line_starts, pos)
-                        raise KDLParseError(
-                            str(exc),
-                            line=pos_obj.line,
-                            col=pos_obj.column,
-                            code="quoted-string/decode",
-                        ) from exc
-                    self._pending_escline = False
-                    tokens.append(RawToken(TokenType.STRING, raw, str_val, pos, end))
+                elif idx == 11:  # SLASHDASH
+                    pending_escline = False
+                    append(
+                        new_tuple(
+                            raw_tok_cls, (tt_slashdash, "/-", "/-", tok_start, end)
+                        )
+                    )
                     pos = end
-                    continue
-
-                if grp in ("NUM_HEX", "NUM_OCT", "NUM_BIN", "NUM_DEC"):
-                    raw = m.group(0)
-                    if end < src_len and _is_ident_continue(source[end]):
-                        pos_obj = _offset_to_position(self._line_starts, pos)
+                else:  # NUM_HEX (5), NUM_OCT (6), NUM_BIN (7)
+                    raw = m.group(idx)  # type: ignore[arg-type]
+                    if end < src_len and is_ident_continue(source[end]):
+                        pos_obj = offset_to_position(self._line_starts, tok_start)
                         raise KDLParseError(
                             f"Invalid number: {raw!r} immediately followed by {source[end]!r}",
                             line=pos_obj.line,
                             col=pos_obj.column,
                             code="number/invalid-trailing",
                         )
-                    num_val = _parse_number(raw, grp)
-                    self._pending_escline = False
-                    tokens.append(RawToken(TokenType.NUMBER, raw, num_val, pos, end))
-                    pos = end
-                    continue
-
-                if grp == "HASH_KW":
-                    raw = m.group(0)
-                    if end < src_len and _is_ident_continue(source[end]):
-                        pos_obj = _offset_to_position(self._line_starts, pos)
-                        raise KDLParseError(
-                            f"Unexpected character {raw[0]!r}",
-                            line=pos_obj.line,
-                            col=pos_obj.column,
-                            code="unexpected-character",
+                    base = 16 if idx == 5 else (8 if idx == 6 else 2)
+                    num_val = parse_int_like(raw, base)
+                    pending_escline = False
+                    append(
+                        new_tuple(
+                            raw_tok_cls, (tt_number, raw, num_val, tok_start, end)
                         )
-                    kw_typ, kw_val = _HASH_KW_VALS[raw]
-                    self._pending_escline = False
-                    tokens.append(RawToken(kw_typ, raw, kw_val, pos, end))
+                    )
                     pos = end
-                    continue
 
-                if grp == "IDENT":
-                    raw = m.group(0)
-                    if raw in _RESERVED_BARE_IDS:
-                        pos_obj = _offset_to_position(self._line_starts, pos)
-                        raise KDLParseError(
-                            f"Reserved identifier {raw!r} is not valid as a bare identifier in KDL2",
-                            line=pos_obj.line,
-                            col=pos_obj.column,
-                            code="reserved-bare-identifier",
-                        )
-                    self._pending_escline = False
-                    tokens.append(RawToken(TokenType.IDENT, raw, raw, pos, end))
-                    pos = end
-                    continue
+            if pos >= src_len:
+                break
 
-            # Fallback for tokens not matched by master regex
+            # Skip any leading whitespace before checking fallback token at pos
+            ws_m = ws_match(source, pos)
+            if ws_m is not None:
+                pos = ws_m.end()
+                if pos >= src_len:
+                    break
+
+            # Fallback for tokens not matched by _TOKEN_SCAN_RE
             ch = source[pos]
             if source.startswith("/*", pos):
                 pos = self._consume_block_comment(pos)
                 continue
 
             if ch == "\\":
+                self._pending_escline = pending_escline
                 new_pos = self._try_consume_escline(pos)
+                pending_escline = self._pending_escline
                 if new_pos is not None:
                     pos = new_pos
                     continue
-                pos_obj = _offset_to_position(self._line_starts, pos)
+                pos_obj = offset_to_position(self._line_starts, pos)
                 raise KDLParseError(
                     "Unexpected character '\\'",
                     line=pos_obj.line,
@@ -600,11 +674,11 @@ class KDLLexer:
             if ch == "#":
                 tok, new_pos = self._read_hash_prefixed(pos)
                 if tok is not None:
-                    self._pending_escline = False
-                    tokens.append(tok)
+                    pending_escline = False
+                    append(tok)
                     pos = new_pos
                     continue
-                pos_obj = _offset_to_position(self._line_starts, pos)
+                pos_obj = offset_to_position(self._line_starts, pos)
                 raise KDLParseError(
                     "Unexpected character '#'",
                     line=pos_obj.line,
@@ -614,12 +688,12 @@ class KDLLexer:
 
             if ch == '"':
                 tok, new_pos = self._read_quoted_or_multiline_string(pos)
-                self._pending_escline = False
-                tokens.append(tok)
+                pending_escline = False
+                append(tok)
                 pos = new_pos
                 continue
 
-            pos_obj = _offset_to_position(self._line_starts, pos)
+            pos_obj = offset_to_position(self._line_starts, pos)
             raise KDLParseError(
                 f"Unexpected character {ch!r}",
                 line=pos_obj.line,
@@ -627,7 +701,8 @@ class KDLLexer:
                 code="unexpected-character",
             )
 
-        tokens.append(RawToken(TokenType.EOF, "", None, src_len, src_len))
+        self._pending_escline = pending_escline
+        append(new_tuple(raw_tok_cls, (TokenType.EOF, "", None, src_len, src_len)))
         return tokens
 
     def tokenize(self) -> list[Token]:
@@ -946,6 +1021,17 @@ _VALUE_TOKEN_TYPES: frozenset[TokenType] = frozenset(
 )
 
 
+_NODE_TERMINATOR_TYPES: frozenset[TokenType] = frozenset(
+    {TokenType.NEWLINE, TokenType.SEMI, TokenType.RBRACE, TokenType.EOF}
+)
+_NODE_ENTRY_STOP_TYPES: frozenset[TokenType] = frozenset(
+    {TokenType.NEWLINE, TokenType.SEMI, TokenType.RBRACE, TokenType.EOF, TokenType.LBRACE}
+)
+_SEPARATOR_TYPES: frozenset[TokenType] = frozenset({TokenType.NEWLINE, TokenType.SEMI})
+_IDENT_TOKEN_TYPES: frozenset[TokenType] = frozenset({TokenType.IDENT, TokenType.STRING})
+_EMPTY_EOF_TOKEN = RawToken(TokenType.EOF, "", None, 0, 0)
+
+
 class _Parser(Generic[T]):
     @overload
     def __init__(
@@ -1000,6 +1086,11 @@ class _Parser(Generic[T]):
         else:
             self.tokens = cast(list[RawToken], tokens)
 
+        if not self.tokens:
+            self.tokens = [_EMPTY_EOF_TOKEN]
+        self._n: int = len(self.tokens)
+        self._eof: RawToken = self.tokens[-1]
+
         if line_starts is not None:
             self._line_starts: list[int] | None = line_starts
         elif source is not None:
@@ -1008,27 +1099,43 @@ class _Parser(Generic[T]):
             self._line_starts = None
 
     def _pos(self, offset: int) -> Position:
-        if self._line_starts is not None:
-            return offset_to_position(self._line_starts, offset)
+        ls = self._line_starts
+        if ls is not None:
+            return offset_to_position(ls, offset)
         if self._offset_map is not None and offset in self._offset_map:
             return self._offset_map[offset]
-        return Position(offset=offset, line=1, column=offset + 1)
+        return _new_tuple(Position, (offset, 1, offset + 1))
 
     def _span(self, start_offset: int, end_offset: int) -> Span:
+        ls = self._line_starts
+        if ls is not None:
+            start_pos = offset_to_position(ls, start_offset)
+            end_pos = (
+                start_pos
+                if end_offset == start_offset
+                else offset_to_position(ls, end_offset)
+            )
+            return _new_tuple(Span, (start_pos, end_pos))
         start_pos = self._pos(start_offset)
         end_pos = start_pos if end_offset == start_offset else self._pos(end_offset)
-        return Span(start_pos, end_pos)
+        return _new_tuple(Span, (start_pos, end_pos))
 
     def parse_document(self) -> T:
-        self._skip_separators()
-        start_offset = self._peek().start_offset
+        tokens = self.tokens
+        tt_eof = TokenType.EOF
+        tt_slashdash = TokenType.SLASHDASH
+        seps = _SEPARATOR_TYPES
 
-        while not self._at(TokenType.EOF):
-            if self._match(TokenType.SLASHDASH):
+        self._skip_separators()
+        start_offset = tokens[self.i].start_offset
+
+        while tokens[self.i].typ != tt_eof:
+            if tokens[self.i].typ == tt_slashdash:
+                self.i += 1
                 self._skip_separators()
                 self._parse_discarded_component(allow_node=True)
                 consumed = self._consume_terminators()
-                if not consumed and not self._at(TokenType.EOF):
+                if not consumed and tokens[self.i].typ != tt_eof:
                     raise self._error_here(
                         "Expected newline or semicolon after node",
                         code="expected-eol",
@@ -1037,18 +1144,22 @@ class _Parser(Generic[T]):
                 continue
 
             self._parse_node()
-            consumed = self._consume_terminators()
-            if not consumed and not self._at(TokenType.EOF):
+            i = self.i
+            if tokens[i].typ in seps:
+                i += 1
+                while tokens[i].typ in seps:
+                    i += 1
+                self.i = i
+            elif tokens[i].typ != tt_eof:
                 raise self._error_here(
                     "Expected newline or semicolon after node",
                     code="expected-eol",
                 )
-            self._skip_separators()
 
         if self.builder is _NULL_BUILDER or type(self.builder) is _NullBuilder:
             doc_span = _EMPTY_SPAN
         else:
-            doc_span = self._span(start_offset, self._peek().end_offset)
+            doc_span = self._span(start_offset, tokens[self.i].end_offset)
         res = self.builder.finish_document(doc_span)
         return res  # type: ignore[no-any-return]
 
@@ -1092,20 +1203,57 @@ class _Parser(Generic[T]):
         builder = self.builder
         is_null = builder is _NULL_BUILDER or type(builder) is _NullBuilder
         is_ast = type(builder) is AstBuilder
+        tokens = self.tokens
+        tt_lparen = TokenType.LPAREN
+        tt_lbrace = TokenType.LBRACE
+        tt_rbrace = TokenType.RBRACE
+        tt_slashdash = TokenType.SLASHDASH
+        tt_eof = TokenType.EOF
+        entry_stops = _NODE_ENTRY_STOP_TYPES
+        seps = _SEPARATOR_TYPES
+        ident_types = _IDENT_TOKEN_TYPES
 
-        node_type_raw, type_start_offset, type_end_offset = (
-            self._try_consume_type_annotation(is_null=is_null)
-        )
-        name_tok = self._consume_identifier_token()
+        # Fast-path type annotation check (most nodes have no type annotation)
+        if tokens[self.i].typ == tt_lparen:
+            node_type_raw, type_start_offset, type_end_offset = (
+                self._try_consume_type_annotation(is_null=is_null)
+            )
+        else:
+            node_type_raw = None
+            type_start_offset = -1
+            type_end_offset = -1
+
+        name_tok = tokens[self.i]
+        if name_tok.typ not in ident_types:
+            raise self._error_tok(
+                name_tok,
+                f"Expected identifier, got {name_tok.typ}",
+                code="expected-identifier",
+            )
+        self.i += 1
         node_start_offset = (
             type_start_offset if type_start_offset >= 0 else name_tok.start_offset
         )
         prev_end = name_tok.end_offset
 
-        if is_null or is_ast:
+        ast_node: Any = None
+        if is_ast:
+            ast_builder = cast(AstBuilder, builder)
+            ast_node = ast_builder._start_node_fast(name_tok.value, node_type_raw)
+            start_span = _EMPTY_SPAN
+            name_span = _EMPTY_SPAN
+        elif is_null:
             type_span: Span | None = None
             name_span = _EMPTY_SPAN
             start_span = _EMPTY_SPAN
+            builder.start_node(
+                str(name_tok.value),
+                node_type_raw,
+                start_span,
+                name_raw=name_tok.raw,
+                name_span=name_span,
+                type_span=type_span,
+            )
         else:
             type_span = (
                 self._span(type_start_offset, type_end_offset)
@@ -1113,48 +1261,52 @@ class _Parser(Generic[T]):
                 else None
             )
             name_span = self._span(name_tok.start_offset, name_tok.end_offset)
-            start_span = Span(
-                type_span.start if type_span is not None else name_span.start,
-                name_span.end,
+            start_span = _new_tuple(
+                Span,
+                (
+                    type_span.start if type_span is not None else name_span.start,
+                    name_span.end,
+                ),
             )
-
-        builder.start_node(
-            str(name_tok.value),
-            node_type_raw,
-            start_span,
-            name_raw=name_tok.raw,
-            name_span=name_span,
-            type_span=type_span,
-        )
+            builder.start_node(
+                str(name_tok.value),
+                node_type_raw,
+                start_span,
+                name_raw=name_tok.raw,
+                name_span=name_span,
+                type_span=type_span,
+            )
 
         has_children_block = False
 
-        while not self._is_node_terminator() and not self._at(TokenType.LBRACE):
-            if self._match(TokenType.SLASHDASH):
+        while True:
+            next_tok = tokens[self.i]
+            nt = next_tok.typ
+            if nt in entry_stops:
+                break
+            if nt == tt_slashdash:
+                self.i += 1
                 self._skip_separators()
-                if self._at(TokenType.LBRACE):
-                    # Slashdash-discarded children block: after this, no more entries
-                    # are allowed (children-block position reached). Discard it and
-                    # exit the entries loop so the "while True" block takes over.
+                if tokens[self.i].typ == tt_lbrace:
                     self._discard_children_block()
                     break
                 self._parse_discarded_component(allow_node=False)
-                # Do NOT skip separators here: leave newlines to terminate the node
                 continue
             # Require Node Space before each entry
-            next_tok = self._peek()
             if next_tok.start_offset == prev_end:
                 raise self._error_tok(
                     next_tok,
                     "Expected whitespace before entry",
                     code="expected-whitespace",
                 )
-            prev_end = self._parse_entry()
+            prev_end = self._parse_entry(ast_node)
 
         while True:
-            if self._match(TokenType.SLASHDASH):
+            cur_typ = tokens[self.i].typ
+            if cur_typ == tt_slashdash:
+                self.i += 1
                 self._skip_separators()
-                if self._at(TokenType.LBRACE):
+                if tokens[self.i].typ == tt_lbrace:
                     self._discard_children_block()
                     self._skip_separators()
                     continue
@@ -1163,97 +1315,146 @@ class _Parser(Generic[T]):
                     code="slashdash/no-children-block",
                 )
 
-            if not self._match(TokenType.LBRACE):
+            if cur_typ != tt_lbrace:
                 break
+            lbrace = tokens[self.i]
+            self.i += 1
             if has_children_block:
                 raise self._error_here(
                     "Node cannot have multiple children blocks",
                     code="node/multiple-children-blocks",
                 )
             has_children_block = True
-            lbrace = self._prev()
-            if is_null or is_ast:
-                lbrace_span = _EMPTY_SPAN
-            else:
-                lbrace_span = self._span(lbrace.start_offset, lbrace.end_offset)
-            builder.start_children(lbrace_span)
+            if not is_ast:
+                lbrace_span = (
+                    _EMPTY_SPAN
+                    if is_null
+                    else self._span(lbrace.start_offset, lbrace.end_offset)
+                )
+                builder.start_children(lbrace_span)
 
-            self._skip_separators()
-            while not self._at(TokenType.RBRACE):
-                if self._match(TokenType.SLASHDASH):
+            i = self.i
+            while tokens[i].typ in seps:
+                i += 1
+            self.i = i
+
+            while tokens[self.i].typ != tt_rbrace:
+                cur_typ = tokens[self.i].typ
+                if cur_typ == tt_slashdash:
+                    self.i += 1
                     self._skip_separators()
                     self._parse_discarded_component(allow_node=True)
                     self._skip_separators()
                     continue
 
-                if self._at(TokenType.EOF):
+                if cur_typ == tt_eof:
                     raise self._error_here(
                         "Unterminated children block",
                         code="children-block/unterminated",
                     )
                 self._parse_node()
-                self._consume_terminators()
-                self._skip_separators()
-            rbrace = self._expect(TokenType.RBRACE)
-            if is_null or is_ast:
-                children_block_span = _EMPTY_SPAN
-            else:
-                children_block_span = Span(
-                    lbrace_span.start, self._pos(rbrace.end_offset)
-                )
-            builder.end_children(children_block_span)
+                i = self.i
+                while tokens[i].typ in seps:
+                    i += 1
+                self.i = i
 
-        if is_null:
-            node_span = _EMPTY_SPAN
-        elif is_ast:
-            end_offset = self._prev().end_offset if self.i > 0 else name_tok.end_offset
-            node_span = self._span(node_start_offset, end_offset)
+            rbrace = tokens[self.i]
+            self.i += 1
+            if not is_ast:
+                children_block_span = (
+                    _EMPTY_SPAN
+                    if is_null
+                    else _new_tuple(
+                        Span, (lbrace_span.start, self._pos(rbrace.end_offset))
+                    )
+                )
+                builder.end_children(children_block_span)
+
+        if is_ast:
+            end_offset = (
+                tokens[self.i - 1].end_offset if self.i > 0 else name_tok.end_offset
+            )
+            ast_node.span = self._span(node_start_offset, end_offset)
+            cast(AstBuilder, builder)._stack.pop()
+        elif is_null:
+            builder.end_node(_EMPTY_SPAN)
         else:
             end_pos = (
-                self._pos(self._prev().end_offset) if self.i > 0 else name_span.end
+                self._pos(tokens[self.i - 1].end_offset)
+                if self.i > 0
+                else name_span.end
             )
-            node_span = Span(start_span.start, end_pos)
-        builder.end_node(node_span)
+            builder.end_node(_new_tuple(Span, (start_span.start, end_pos)))
 
-    def _parse_entry(self) -> int:
+    def _parse_entry(self, ast_node: Any = None) -> int:
         builder = self.builder
-        is_null = builder is _NULL_BUILDER or type(builder) is _NullBuilder
-        is_ast = type(builder) is AstBuilder
-
-        is_prop = (
-            self._is_identifier_token(self._peek())
-            and self._peek(1).typ == TokenType.EQUAL
+        is_ast = ast_node is not None
+        is_null = (not is_ast) and (
+            builder is _NULL_BUILDER or type(builder) is _NullBuilder
         )
+        tokens = self.tokens
+        i = self.i
+        tok0 = tokens[i]
+
         key_tok: RawToken | None = None
-        if is_prop:
-            key_tok = self._consume_identifier_token()
-            self._expect(TokenType.EQUAL)
+        if (
+            tok0.typ in _IDENT_TOKEN_TYPES
+            and i + 1 < self._n
+            and tokens[i + 1].typ == TokenType.EQUAL
+        ):
+            key_tok = tok0
+            i += 2
+            self.i = i
+            tok0 = tokens[i]
 
-        val_type_raw, type_start_offset, type_end_offset = (
-            self._try_consume_type_annotation(is_null=is_null)
-        )
-        val_tok = self._consume_value_token()
-        val_start_offset = (
-            type_start_offset if type_start_offset >= 0 else val_tok.start_offset
-        )
+        if tok0.typ == TokenType.LPAREN:
+            val_type_raw, type_start_offset, type_end_offset = (
+                self._try_consume_type_annotation(is_null=is_null)
+            )
+            i = self.i
+            val_tok = tokens[i]
+        else:
+            val_type_raw = None
+            type_start_offset = -1
+            type_end_offset = -1
+            val_tok = tok0
+
+        if val_tok.typ not in _VALUE_TOKEN_TYPES:
+            raise self._error_tok(
+                val_tok, f"Expected value, got {val_tok.typ}", code="expected-value"
+            )
+        self.i = i + 1
+        val = val_tok.value
+
+        if is_ast:
+            if key_tok is not None:
+                entry_span = self._span(key_tok.start_offset, val_tok.end_offset)
+                ast_node.properties[key_tok.value] = _make_kdl_value(
+                    val, entry_span, val_type_raw
+                )
+            else:
+                val_start = (
+                    type_start_offset
+                    if type_start_offset >= 0
+                    else val_tok.start_offset
+                )
+                val_span = self._span(val_start, val_tok.end_offset)
+                ast_node.args.append(_make_kdl_value(val, val_span, val_type_raw))
+            return val_tok.end_offset
+
         is_bare_ident = val_tok.typ == TokenType.IDENT and type_start_offset < 0
-        val = str(val_tok.value) if val_tok.typ == TokenType.IDENT else val_tok.value
+        if val_tok.typ == TokenType.IDENT:
+            val = str(val)
 
         if is_null:
             type_span: Span | None = None
             val_span = _EMPTY_SPAN
             val_raw = val_tok.raw
-        elif is_ast:
-            type_span = None
-            val_span = (
-                _EMPTY_SPAN
-                if key_tok is not None
-                else self._span(val_start_offset, val_tok.end_offset)
-            )
-            val_raw = val_tok.raw
         elif type_start_offset >= 0:
             type_span = self._span(type_start_offset, type_end_offset)
-            val_span = Span(type_span.start, self._pos(val_tok.end_offset))
+            val_span = _new_tuple(
+                Span, (type_span.start, self._pos(val_tok.end_offset))
+            )
             val_raw = self._slice(type_start_offset, val_tok.end_offset)
         else:
             type_span = None
@@ -1264,13 +1465,9 @@ class _Parser(Generic[T]):
             if is_null:
                 key_span = _EMPTY_SPAN
                 entry_span = _EMPTY_SPAN
-            elif is_ast:
-                key_span = _EMPTY_SPAN
-                entry_span = self._span(key_tok.start_offset, val_tok.end_offset)
-                val_span = entry_span
             else:
                 key_span = self._span(key_tok.start_offset, key_tok.end_offset)
-                entry_span = Span(key_span.start, val_span.end)
+                entry_span = _new_tuple(Span, (key_span.start, val_span.end))
 
             builder.add_prop(
                 str(key_tok.value),
@@ -1300,9 +1497,12 @@ class _Parser(Generic[T]):
     def _try_consume_type_annotation(
         self, *, is_null: bool
     ) -> tuple[str | None, int, int]:
-        if not self._match(TokenType.LPAREN):
+        tokens = self.tokens
+        i = self.i
+        if tokens[i].typ != TokenType.LPAREN:
             return None, -1, -1
-        lparen = self._prev()
+        lparen = tokens[i]
+        self.i = i + 1
         self._consume_identifier_token()
         rparen = self._expect(TokenType.RPAREN)
         start_offset = lparen.start_offset
@@ -1311,47 +1511,54 @@ class _Parser(Generic[T]):
         return raw, start_offset, end_offset
 
     def _consume_identifier_token(self) -> RawToken:
-        tok = self._peek()
-        if not self._is_identifier_token(tok):
+        tok = self.tokens[self.i]
+        if tok.typ not in _IDENT_TOKEN_TYPES:
             raise self._error_tok(
                 tok, f"Expected identifier, got {tok.typ}", code="expected-identifier"
             )
-        return self._advance()
+        self.i += 1
+        return tok
 
     def _consume_value_token(self) -> RawToken:
-        tok = self._peek()
+        tok = self.tokens[self.i]
         if tok.typ not in _VALUE_TOKEN_TYPES:
             raise self._error_tok(
                 tok, f"Expected value, got {tok.typ}", code="expected-value"
             )
-        return self._advance()
+        self.i += 1
+        return tok
 
     def _is_node_terminator(self) -> bool:
-        return (
-            self._at(TokenType.NEWLINE)
-            or self._at(TokenType.SEMI)
-            or self._at(TokenType.RBRACE)
-            or self._at(TokenType.EOF)
-        )
+        return self.tokens[self.i].typ in _NODE_TERMINATOR_TYPES
 
     def _consume_terminators(self) -> bool:
-        consumed = False
-        while self._match(TokenType.NEWLINE) or self._match(TokenType.SEMI):
-            consumed = True
-        return consumed
+        tokens = self.tokens
+        seps = _SEPARATOR_TYPES
+        i = self.i
+        if tokens[i].typ not in seps:
+            return False
+        i += 1
+        while tokens[i].typ in seps:
+            i += 1
+        self.i = i
+        return True
 
     def _skip_separators(self) -> None:
-        while self._at(TokenType.NEWLINE) or self._at(TokenType.SEMI):
-            self._advance()
+        tokens = self.tokens
+        seps = _SEPARATOR_TYPES
+        i = self.i
+        while tokens[i].typ in seps:
+            i += 1
+        self.i = i
 
     def _is_identifier_token(self, tok: RawToken) -> bool:
-        return tok.typ in (TokenType.IDENT, TokenType.STRING)
+        return tok.typ in _IDENT_TOKEN_TYPES
 
     def _slice(self, start: int, end: int) -> str:
         if self.source is not None:
             return self.source[start:end]
         out: list[str] = []
-        for idx in range(max(0, self.i - 10), min(len(self.tokens), self.i + 10)):
+        for idx in range(max(0, self.i - 10), min(self._n, self.i + 10)):
             t = self.tokens[idx]
             if t.end_offset <= start:
                 continue
@@ -1361,21 +1568,22 @@ class _Parser(Generic[T]):
         return "".join(out)
 
     def _at(self, typ: TokenType) -> bool:
-        return self._peek().typ == typ
+        return self.tokens[self.i].typ == typ
 
     def _match(self, typ: TokenType) -> bool:
-        if self._at(typ):
-            self._advance()
+        if self.tokens[self.i].typ == typ:
+            self.i += 1
             return True
         return False
 
     def _expect(self, typ: TokenType) -> RawToken:
-        tok = self._peek()
+        tok = self.tokens[self.i]
         if tok.typ != typ:
             raise self._error_tok(
                 tok, f"Expected {typ}, got {tok.typ}", code="expected-token"
             )
-        return self._advance()
+        self.i += 1
+        return tok
 
     def _advance(self) -> RawToken:
         tok = self.tokens[self.i]
@@ -1383,16 +1591,14 @@ class _Parser(Generic[T]):
         return tok
 
     def _peek(self, n: int = 0) -> RawToken:
-        if not self.tokens:
-            return RawToken(TokenType.EOF, "", None, 0, 0)
         idx = self.i + n
-        if idx >= len(self.tokens):
-            return self.tokens[-1]
+        if idx >= self._n:
+            return self._eof
         return self.tokens[idx]
 
     def _prev(self) -> RawToken:
-        if not self.tokens or self.i == 0:
-            return self._peek()
+        if self.i == 0:
+            return self.tokens[0]
         return self.tokens[self.i - 1]
 
     def _error_tok(

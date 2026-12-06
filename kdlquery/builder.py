@@ -148,6 +148,22 @@ class AstBuilder:
         self.nodes: list[KdlNode] = self.doc.nodes
         self._stack: list[KdlNode] = []
 
+    def _start_node_fast(
+        self, name: str, type_annotation: str | None
+    ) -> KdlNode:
+        stack = self._stack
+        node = KdlNode(name, type_annotation, [], {}, [], _EMPTY_SPAN)
+        node._document = self.doc
+        if stack:
+            parent = stack[-1]
+            node.parent = parent
+            parent.children.append(node)
+        else:
+            node.parent = None
+            self.nodes.append(node)
+        stack.append(node)
+        return node
+
     def start_node(
         self,
         name: str,
@@ -393,6 +409,9 @@ class CstBuilder:
 
     def finish_document(self, span: Span) -> CSTDocument:
         return CSTDocument(nodes=self.nodes, span=span)
+
+
+_make_kdl_value = KdlValue
 
 
 class _NullBuilder:
