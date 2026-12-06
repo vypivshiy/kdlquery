@@ -660,16 +660,12 @@ class TestParserSpanFastPathsAndSlots:
             cst_doc = KDL2CSTParser().parse(src)
             cst_pos_calls = mock_cst.call_count
 
-        # AstBuilder only computes:
-        # - 1 doc span (2 pos)
-        # - 2 node spans (4 pos)
-        # - 3 arg spans (6 pos)
-        # - 1 prop span (2 pos)
-        # Total = 14 position lookups, strictly less than CstBuilder
-        assert ast_pos_calls == 14
+        # AstBuilder defers Span materialization lazily until .span is accessed:
+        # 0 position lookups during parse(), strictly less than CstBuilder
+        assert ast_pos_calls == 0
         assert ast_pos_calls < cst_pos_calls
 
-        # Exact span equivalence between AstBuilder and CstBuilder
+        # Exact lazy span equivalence between AstBuilder and CstBuilder
         adapted = KdlDocument.from_cst(cst_doc)
         assert ast_doc.span == adapted.span
         for n_ast, n_cst in zip(ast_doc.nodes, adapted.nodes):

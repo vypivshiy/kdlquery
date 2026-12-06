@@ -32,6 +32,7 @@ from .types import (
     Span,
     Token,
     TokenType,
+    _SourceIndex,
 )
 
 
@@ -107,12 +108,12 @@ def offset_to_position(line_starts: list[int], offset: int) -> Position:
 _offset_to_position = offset_to_position
 
 
-def _validate_source(source: str, line_starts: list[int]) -> None:
+def _validate_source(source: str) -> None:
     m = _DISALLOWED_RE.search(source)
     bom_offset = source.find("\ufeff", 1)
 
     if bom_offset != -1 and (m is None or bom_offset < m.start()):
-        pos = _offset_to_position(line_starts, bom_offset)
+        pos = _offset_to_position(_build_line_starts(source), bom_offset)
         raise KDLParseError(
             "Disallowed literal BOM U+FEFF outside document start",
             line=pos.line,
@@ -122,7 +123,7 @@ def _validate_source(source: str, line_starts: list[int]) -> None:
 
     if m is not None:
         offset = m.start()
-        pos = _offset_to_position(line_starts, offset)
+        pos = _offset_to_position(_build_line_starts(source), offset)
         cp = ord(source[offset])
         if 0xD800 <= cp <= 0xDFFF:
             raise KDLParseError(
@@ -462,10 +463,18 @@ class RawToken(NamedTuple):
 
 class KDLLexer:
     def __init__(self, source: str):
-        self._line_starts: list[int] = _build_line_starts(source)
-        _validate_source(source, self._line_starts)
+        _validate_source(source)
         self.source = source
+        self._line_starts_cache: list[int] | None = None
         self._pending_escline: bool = False
+
+    @property
+    def _line_starts(self) -> list[int]:
+        ls = self._line_starts_cache
+        if ls is None:
+            ls = _build_line_starts(self.source)
+            self._line_starts_cache = ls
+        return ls
 
     def offset_to_position(self, offset: int) -> Position:
         return _offset_to_position(self._line_starts, offset)
@@ -1003,7 +1012,9 @@ def parse(source: str) -> KdlDocument:
     lexer = KDLLexer(source)
     tokens = lexer.tokenize_raw()
     builder = AstBuilder()
-    p = _Parser(tokens, source=source, builder=builder, line_starts=lexer._line_starts)
+    p = _Parser(
+        tokens, source=source, builder=builder, line_starts=lexer._line_starts_cache
+    )
     return p.parse_document()
 
 
@@ -1093,13 +1104,27 @@ class _Parser(Generic[T]):
 
         if line_starts is not None:
             self._line_starts: list[int] | None = line_starts
-        elif source is not None:
+        elif source is not None and type(self.builder) is not AstBuilder:
             self._line_starts = _build_line_starts(source)
         else:
             self._line_starts = None
 
+        self._source_index: _SourceIndex | None = (
+            _SourceIndex(source, line_starts)
+            if (source is not None and type(self.builder) is AstBuilder)
+            else None
+        )
+
     def _pos(self, offset: int) -> Position:
         ls = self._line_starts
+        if ls is None and self.source is not None:
+            if self._source_index is not None and self._source_index._line_starts is not None:
+                ls = self._source_index._line_starts
+            else:
+                ls = _build_line_starts(self.source)
+                if self._source_index is not None:
+                    self._source_index._line_starts = ls
+            self._line_starts = ls
         if ls is not None:
             return offset_to_position(ls, offset)
         if self._offset_map is not None and offset in self._offset_map:
@@ -1155,6 +1180,14 @@ class _Parser(Generic[T]):
                     "Expected newline or semicolon after node",
                     code="expected-eol",
                 )
+
+        if self._source_index is not None:
+            doc = cast(AstBuilder, self.builder).doc
+            doc._span = None
+            doc._start_offset = start_offset
+            doc._end_offset = tokens[self.i].end_offset
+            doc._source_index = self._source_index
+            return doc  # type: ignore[return-value]
 
         if self.builder is _NULL_BUILDER or type(self.builder) is _NullBuilder:
             doc_span = _EMPTY_SPAN
@@ -1374,7 +1407,14 @@ class _Parser(Generic[T]):
             end_offset = (
                 tokens[self.i - 1].end_offset if self.i > 0 else name_tok.end_offset
             )
-            ast_node.span = self._span(node_start_offset, end_offset)
+            src_idx = self._source_index
+            if src_idx is not None:
+                ast_node._span = None
+                ast_node._start_offset = node_start_offset
+                ast_node._end_offset = end_offset
+                ast_node._source_index = src_idx
+            else:
+                ast_node.span = self._span(node_start_offset, end_offset)
             cast(AstBuilder, builder)._stack.pop()
         elif is_null:
             builder.end_node(_EMPTY_SPAN)
@@ -1427,19 +1467,40 @@ class _Parser(Generic[T]):
         val = val_tok.value
 
         if is_ast:
+            src_idx = self._source_index
             if key_tok is not None:
-                entry_span = self._span(key_tok.start_offset, val_tok.end_offset)
-                ast_node.properties[key_tok.value] = _make_kdl_value(
-                    val, entry_span, val_type_raw
-                )
+                if src_idx is not None:
+                    ast_node.properties[key_tok.value] = _make_kdl_value._from_offsets(
+                        val,
+                        val_type_raw,
+                        key_tok.start_offset,
+                        val_tok.end_offset,
+                        src_idx,
+                    )
+                else:
+                    entry_span = self._span(key_tok.start_offset, val_tok.end_offset)
+                    ast_node.properties[key_tok.value] = _make_kdl_value(
+                        val, entry_span, val_type_raw
+                    )
             else:
                 val_start = (
                     type_start_offset
                     if type_start_offset >= 0
                     else val_tok.start_offset
                 )
-                val_span = self._span(val_start, val_tok.end_offset)
-                ast_node.args.append(_make_kdl_value(val, val_span, val_type_raw))
+                if src_idx is not None:
+                    ast_node.args.append(
+                        _make_kdl_value._from_offsets(
+                            val,
+                            val_type_raw,
+                            val_start,
+                            val_tok.end_offset,
+                            src_idx,
+                        )
+                    )
+                else:
+                    val_span = self._span(val_start, val_tok.end_offset)
+                    ast_node.args.append(_make_kdl_value(val, val_span, val_type_raw))
             return val_tok.end_offset
 
         is_bare_ident = val_tok.typ == TokenType.IDENT and type_start_offset < 0

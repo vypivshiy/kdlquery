@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 
-from .types import CSTDocument, Span
+from .types import CSTDocument, Span, _SourceIndex
 from .reader import KdlNode, _EMPTY_SPAN
 
 
-@dataclass(slots=True)
 class KdlDocument:
     """Owns a parsed KDL document tree and provides structural queries.
 
@@ -22,8 +20,45 @@ class KdlDocument:
         span: Source location spanning the entire document.
     """
 
+    __slots__ = ("nodes", "_span", "_start_offset", "_end_offset", "_source_index")
+
     nodes: list[KdlNode]
-    span: Span = _EMPTY_SPAN
+    _span: Span | None
+    _start_offset: int
+    _end_offset: int
+    _source_index: _SourceIndex | None
+
+    def __init__(self, nodes: list[KdlNode], span: Span = _EMPTY_SPAN) -> None:
+        self.nodes = nodes
+        self._span = span
+        self._start_offset = 0
+        self._end_offset = 0
+        self._source_index = None
+
+    @property
+    def span(self) -> Span:
+        s = self._span
+        if s is not None:
+            return s
+        idx = self._source_index
+        if idx is None:
+            return _EMPTY_SPAN
+        s = idx.span_for(self._start_offset, self._end_offset)
+        self._span = s
+        return s
+
+    @span.setter
+    def span(self, value: Span) -> None:
+        self._span = value
+        self._source_index = None
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not KdlDocument:
+            return NotImplemented
+        return self.nodes == other.nodes and self.span == other.span
+
+    def __repr__(self) -> str:
+        return f"KdlDocument(nodes={self.nodes!r}, span={self.span!r})"
 
     @classmethod
     def from_cst(cls, cst_doc: CSTDocument) -> KdlDocument:

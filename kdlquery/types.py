@@ -149,6 +149,27 @@ class CSTDocument(NamedTuple):
     span: Span
 
 
+class _SourceIndex:
+    """Lazily builds line-start offsets and materializes ``Span`` objects on demand."""
+
+    __slots__ = ("source", "_line_starts")
+
+    def __init__(self, source: str, line_starts: list[int] | None = None) -> None:
+        self.source = source
+        self._line_starts = line_starts
+
+    def span_for(self, start: int, end: int) -> Span:
+        from . import parser as _parser_mod
+
+        ls = self._line_starts
+        if ls is None:
+            ls = _parser_mod._build_line_starts(self.source)
+            self._line_starts = ls
+        s_pos = _parser_mod.offset_to_position(ls, start)
+        e_pos = s_pos if end == start else _parser_mod.offset_to_position(ls, end)
+        return tuple.__new__(Span, (s_pos, e_pos))
+
+
 __all__ = [
     "CSTArgEntry",
     "CSTDocument",

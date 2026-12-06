@@ -152,7 +152,16 @@ class AstBuilder:
         self, name: str, type_annotation: str | None
     ) -> KdlNode:
         stack = self._stack
-        node = KdlNode(name, type_annotation, [], {}, [], _EMPTY_SPAN)
+        node = object.__new__(KdlNode)
+        node.name = name
+        node.type_annotation = type_annotation
+        node.args = []
+        node.properties = {}
+        node.children = []
+        node._span = None
+        node._start_offset = 0
+        node._end_offset = 0
+        node._source_index = None
         node._document = self.doc
         if stack:
             parent = stack[-1]

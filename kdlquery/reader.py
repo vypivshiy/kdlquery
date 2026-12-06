@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import FrozenInstanceError, dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
@@ -14,6 +14,7 @@ from .types import (
     CSTValue,
     Position,
     Span,
+    _SourceIndex,
 )
 
 if TYPE_CHECKING:
@@ -199,12 +200,16 @@ class _Keyword:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+_obj_new = object.__new__
+_obj_setattr = object.__setattr__
+
+
 class KdlValue:
     """A typed value extracted from a KDL node entry.
 
     Represents either a positional argument or a named property value
-    in the high-level tree model.
+    in the high-level tree model. Immutable (frozen) with lazy ``span``
+    materialization when parsed from source text.
 
     Attributes:
         value: The parsed Python value (str, int, float, bool, None, or
@@ -216,9 +221,88 @@ class KdlValue:
             or ``None`` if untyped.
     """
 
+    __slots__ = (
+        "value",
+        "type_annotation",
+        "_span",
+        "_start_offset",
+        "_end_offset",
+        "_source_index",
+    )
+
     value: Any
-    span: Span = _EMPTY_SPAN
-    type_annotation: str | None = None
+    type_annotation: str | None
+    _span: Span | None
+    _start_offset: int
+    _end_offset: int
+    _source_index: _SourceIndex | None
+
+    def __init__(
+        self,
+        value: Any,
+        span: Span = _EMPTY_SPAN,
+        type_annotation: str | None = None,
+    ) -> None:
+        _obj_setattr(self, "value", value)
+        _obj_setattr(self, "type_annotation", type_annotation)
+        _obj_setattr(self, "_span", span)
+        _obj_setattr(self, "_start_offset", 0)
+        _obj_setattr(self, "_end_offset", 0)
+        _obj_setattr(self, "_source_index", None)
+
+    @classmethod
+    def _from_offsets(
+        cls,
+        value: Any,
+        type_annotation: str | None,
+        start_offset: int,
+        end_offset: int,
+        source_index: _SourceIndex,
+    ) -> "KdlValue":
+        self = _obj_new(cls)
+        _obj_setattr(self, "value", value)
+        _obj_setattr(self, "type_annotation", type_annotation)
+        _obj_setattr(self, "_span", None)
+        _obj_setattr(self, "_start_offset", start_offset)
+        _obj_setattr(self, "_end_offset", end_offset)
+        _obj_setattr(self, "_source_index", source_index)
+        return self
+
+    @property
+    def span(self) -> Span:
+        s = self._span
+        if s is not None:
+            return s
+        idx = self._source_index
+        if idx is None:
+            return _EMPTY_SPAN
+        s = idx.span_for(self._start_offset, self._end_offset)
+        _obj_setattr(self, "_span", s)
+        return s
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise FrozenInstanceError(f"cannot assign to field {name!r}")
+
+    def __delattr__(self, name: str) -> None:
+        raise FrozenInstanceError(f"cannot delete field {name!r}")
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not KdlValue:
+            return NotImplemented
+        return (
+            self.value == other.value
+            and self.type_annotation == other.type_annotation
+            and self.span == other.span
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.value, self.span, self.type_annotation))
+
+    def __repr__(self) -> str:
+        return (
+            f"KdlValue(value={self.value!r}, span={self.span!r}, "
+            f"type_annotation={self.type_annotation!r})"
+        )
 
     @classmethod
     def create(
@@ -299,7 +383,6 @@ def _coerce_value(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(slots=True)
 class KdlNode:
     """A node in a parsed KDL document tree.
 
@@ -322,24 +405,88 @@ class KdlNode:
         parent: Parent node, or ``None`` for root-level nodes.
     """
 
+    __slots__ = (
+        "name",
+        "type_annotation",
+        "args",
+        "properties",
+        "children",
+        "_span",
+        "_start_offset",
+        "_end_offset",
+        "_source_index",
+        "parent",
+        "_document",
+    )
+
     name: str
-    type_annotation: str | None = None
-    args: list[KdlValue] = field(default_factory=list)
-    properties: dict[str, KdlValue] = field(default_factory=dict)
-    children: list[KdlNode] = field(default_factory=list)
-    span: Span = _EMPTY_SPAN
-    parent: KdlNode | None = field(
-        default=None,
-        init=False,
-        repr=False,
-        compare=False,
-    )
-    _document: Any = field(
-        default=None,
-        init=False,
-        repr=False,
-        compare=False,
-    )
+    type_annotation: str | None
+    args: list[KdlValue]
+    properties: dict[str, KdlValue]
+    children: list[KdlNode]
+    _span: Span | None
+    _start_offset: int
+    _end_offset: int
+    _source_index: _SourceIndex | None
+    parent: KdlNode | None
+    _document: Any
+
+    def __init__(
+        self,
+        name: str,
+        type_annotation: str | None = None,
+        args: list[KdlValue] | None = None,
+        properties: dict[str, KdlValue] | None = None,
+        children: list[KdlNode] | None = None,
+        span: Span = _EMPTY_SPAN,
+    ) -> None:
+        self.name = name
+        self.type_annotation = type_annotation
+        self.args = [] if args is None else args
+        self.properties = {} if properties is None else properties
+        self.children = [] if children is None else children
+        self._span = span
+        self._start_offset = 0
+        self._end_offset = 0
+        self._source_index = None
+        self.parent = None
+        self._document = None
+
+    @property
+    def span(self) -> Span:
+        s = self._span
+        if s is not None:
+            return s
+        idx = self._source_index
+        if idx is None:
+            return _EMPTY_SPAN
+        s = idx.span_for(self._start_offset, self._end_offset)
+        self._span = s
+        return s
+
+    @span.setter
+    def span(self, value: Span) -> None:
+        self._span = value
+        self._source_index = None
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not KdlNode:
+            return NotImplemented
+        return (
+            self.name == other.name
+            and self.type_annotation == other.type_annotation
+            and self.args == other.args
+            and self.properties == other.properties
+            and self.children == other.children
+            and self.span == other.span
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"KdlNode(name={self.name!r}, type_annotation={self.type_annotation!r}, "
+            f"args={self.args!r}, properties={self.properties!r}, "
+            f"children={self.children!r}, span={self.span!r})"
+        )
 
     @staticmethod
     def _value_type_annotation(entry_value: object) -> str | None:
