@@ -7,7 +7,7 @@
 kdlquery provides five main capabilities:
 
 1. **Single-pass AST & CST parsers** (`kdlquery.parser`, `kdlquery._fast_parser`, `kdlquery._fast_cst_parser`) — Direct single-pass cursor parsers with ASCII fast-path regexes and zero intermediate token list allocation. `parse()` constructs `KdlDocument`/`KdlNode`/`KdlValue` in-flight with lazy on-demand `Span` materialization (`_SourceIndex`), while `KDL2CSTParser().parse()` builds a lossless `CSTDocument` with incremental `(line, column)` tracking and zero `bisect_right` lookups. Conforms to the KDL 2.0 spec.
-2. **Slotted mutable node tree** (`kdlquery.document`, `kdlquery.reader`) — `KdlDocument` and `KdlNode` (`@dataclass(slots=True)`) carry `parent` and `document` back-references wired in-flight. Containers (`nodes`, `args`, `properties`, `children`) are mutable (`list` / `dict`) to support programmatic tree building and editing, with automatic primitive-to-`KdlValue` coercion.
+2. **Slotted mutable node tree** (`kdlquery.document`, `kdlquery.reader`) — `KdlDocument` and `KdlNode` (`__slots__`) carry `parent` and `document` back-references wired in-flight. Containers (`nodes`, `args`, `properties`, `children`) are mutable (`list` / `dict`) to support programmatic tree building and editing, with automatic primitive-to-`KdlValue` coercion.
 3. **Reader API** (`kdlquery.reader`) — Walk a raw KDL `str`, `KdlDocument`, or `CSTDocument` and transform it into arbitrary Python objects via the `Reader` abstract class. Includes `Walker`, `WalkContext`, `ReadDiagnostic`, `DiagnosticCollector`, `Severity`, and `parse_into()`. `DictReader` (`kdlquery.dict_reader`) produces nested dicts.
 4. **Selector engine** (`kdlquery.selector`) — CSS3-like selectors for querying nodes by name, type annotation, properties, arguments, combinators, and pseudo-classes (`:has()` with multi-step descendant/child/sibling chains, `:nth-child(odd|even|An+B|-n+B)`, `:not()`, `:first-child`, `:last-child`, `:only-child`, `:empty`, `:root`). Supports signed numbers (`-5`, `-0.5`, `+5`) and KDL 2.0 keyword literals (`#true`, `#false`, `#null`, `#inf`, `#-inf`, `#nan`). Works on both `KdlDocument` (full tree) and `KdlNode` (children subtree only). Lexer → parser → matcher pipeline with LRU-cached selector parsing and type-annotation normalization. `MatchContext` Protocol decouples the matcher from the document.
 5. **Regex-accelerated serializer** (`kdlquery.serializer`) — Emit KDL 2.0 text from any `KdlDocument` / `KdlNode` / `KdlValue` via their `to_kdl()` methods. Spec-compliant with compiled regex fast-paths: bare identifier detection (§3.10), quoted string escapes (`\\ \" \n \r \t \b \f \u{XXXX}`), multi-line dedent/reindent, `#true`/`#false`/`#null`/`#inf`/`#-inf`/`#nan` keyword literals, and type annotations.
@@ -36,13 +36,13 @@ app.children[0].depth()            # 1
 app.children[0].root is app        # True
 
 # Parent queries
-host = doc.select_one("host")
-host.parents()                     # [server, app]
-host.closest("server")             # server node
-host.matches("host")               # True
+primary = doc.select_one("server[tls=#true]")
+primary.parents()                  # [app]
+primary.closest("app")             # app node
+primary.matches("server")          # True
 
 # Node selectors — scoped to children subtree
-app.select("server > host")        # → [host "localhost", host "127.0.0.1"]
+app.select("server[port=8080]")    # → [server "primary"]
 app.select("*:root")               # → [] (no root concept in subtree)
 
 # Mutation + serialization (primitives auto-wrapped into KdlValue)
@@ -61,27 +61,30 @@ app.to_kdl(indent_str="\t")        # → custom indent
 kdlquery/
   __init__.py          — Public high-level API facade (17 symbols in __all__ / __dir__, lazy runtime __getattr__ for low-level CST compat)
   types.py             — CSTDocument, CSTNode, CSTValue, CSTEntry, CSTArgEntry, CSTPropEntry, CSTTypeAnnotation, CSTIdentifier, Span, Position, _SourceIndex, KDLParseError, PARSE_ERROR_CODES
-  parser.py            — parse(), KDL2CSTParser, offset_to_position, source validation, escape/multiline string decoding
+  parser.py            — Public facade: parse(), KDL2CSTParser, re-exported offset_to_position and CST types
+  _syntax.py           — Shared KDL 2.0 lexical primitives, source validation, offset_to_position, escape/multiline string decoding
   _fast_parser.py      — Single-pass AST parser powering parse() (direct KdlDocument construction with lazy Span materialization)
   _fast_cst_parser.py  — Single-pass CST parser powering KDL2CSTParser().parse() (incremental line/col tracking, lazy-imported)
-  document.py          — KdlDocument (slots=True): from_cst(), select(), select_one(), parent_of(), depth_of(), index_of(), siblings_of(), iter_nodes(), mutation (add_node/insert_node/remove_node), to_kdl()
-  reader.py            — KdlNode (mutable, slots=True, parent/document refs, mutators, create(), from_cst(), to_kdl()), KdlValue (frozen, slots=True, create()/keyword()/from_cst(), to_kdl()), _Keyword sentinel, Reader ABC, Walker, WalkContext, ReadDiagnostic, DiagnosticCollector, Severity, parse_into()
+  document.py          — KdlDocument (__slots__): from_cst(), select(), select_one(), parent_of(), depth_of(), index_of(), siblings_of(), iter_nodes(), mutation (add_node/insert_node/remove_node), to_kdl()
+  reader.py            — KdlNode (mutable, __slots__, parent/document refs, mutators, create(), from_cst(), to_kdl()), KdlValue (immutable, __slots__, create()/keyword()/from_cst(), to_kdl()), _Keyword sentinel, Reader ABC, Walker, WalkContext, ReadDiagnostic, DiagnosticCollector, Severity, parse_into()
   serializer.py        — value_to_kdl(), node_to_kdl(), doc_to_kdl(): KDL 2.0 spec-compliant serialization with compiled regex fast-paths for bare-ident detection, string escaping, and multiline reindent
   dict_reader.py       — DictReader: KdlNode tree → list of nested dicts
   selector.py          — SelectorLexer, SelectorParser, SelectorMatcher, MatchContext Protocol, _SubtreeContext, _SingleNodeContext + slotted AST dataclasses
 tests/
+  conftest.py
   test_kdl_parser.py
   test_selector.py
   test_reader.py
   test_navigation.py
   test_write.py
   test_benchmark.py
+  test_fuzz.py
 ```
 
 ## Dependencies
 
 - Python 3.10+, zero external dependencies.
-- Dev: pytest, mypy, ruff, pytest-cov.
+- Dev: pytest, hypothesis, mypy, ruff, pytest-cov.
 
 ## Public API surface
 
@@ -92,14 +95,14 @@ tests/
 
 ### Key types
 
-- **KdlDocument** (`@dataclass(slots=True)`) — Owns the node tree (`nodes: list[KdlNode]`, `span: Span | None`). Factory: `from_cst(doc: CSTDocument) -> KdlDocument`. Queries & navigation: `select(selector)`, `select_one(selector)`, `parent_of(node)`, `depth_of(node)`, `index_of(node)`, `siblings_of(node)`, `iter_nodes()`. Mutation: `add_node(node)`, `insert_node(index, node)`, `remove_node(index) -> KdlNode`. Serialization: `to_kdl(indent_str="    ") -> str` (trailing newline; empty doc → `""`).
-- **KdlNode** (`@dataclass(slots=True)`) — Mutable node with `name`, `type_annotation`, `args` (`list[KdlValue]`), `properties` (`dict[str, KdlValue]`), `children` (`list[KdlNode]`), `span`, `parent`. Methods:
+- **KdlDocument** (`__slots__`) — Owns the node tree (`nodes: list[KdlNode]`, `span: Span | None`). Factory: `from_cst(doc: CSTDocument) -> KdlDocument`. Queries & navigation: `select(selector)`, `select_one(selector)`, `parent_of(node)`, `depth_of(node)`, `index_of(node)`, `siblings_of(node)`, `iter_nodes()`. Mutation: `add_node(node)`, `insert_node(index, node)`, `remove_node(index) -> KdlNode`. Serialization: `to_kdl(indent_str="    ") -> str` (trailing newline; empty doc → `""`).
+- **KdlNode** (`__slots__`) — Mutable node with `name`, `type_annotation`, `args` (`list[KdlValue]`), `properties` (`dict[str, KdlValue]`), `children` (`list[KdlNode]`), `span`, `parent`. Methods:
   - Value access: `get_arg(i, default=None)`, `get_prop(k, default=None)`, `has_prop(k)`, `iter_args()`, `iter_props()`
   - Factories & Mutation: `create(name, *, args=None, properties=None, children=None, type_annotation=None) -> KdlNode` (`args` and `properties` accept `KdlValue` or raw Python primitives), `from_cst(node: CSTNode, parent=None) -> KdlNode`, `add_child(child)`, `insert_child(i, child)`, `remove_child(i) -> KdlNode` (clears `parent` and recursively clears `document` on the removed node and all descendants), `add_arg(value, *, type_annotation=None)`, `set_prop(k, value, *, type_annotation=None)` (accepts `KdlValue` or raw Python primitives), `remove_prop(k) -> KdlValue | None`
   - Selector queries: `select(selector)`, `select_one(selector)` — scoped to descendants, cannot access parent or root nodes.
   - Navigation (DOM-like): `root` (property), `document` (property), `depth()`, `index()`, `siblings()`, `iter_descendants()`, `parents()`, `matches(selector)`, `closest(selector)`
   - Serialization: `to_kdl(*, indent=0, indent_str="    ", force_children_block=False) -> str`
-- **KdlValue** (`@dataclass(frozen=True, slots=True)`) — Immutable typed value with `value`, `span`, `type_annotation`. Factories: `create(value, type_annotation=None)` (Python primitive → inferred KDL literal), `keyword(raw, type_annotation=None)` (raw passthrough wrapped in `_Keyword` sentinel), `from_cst(val: CSTValue) -> KdlValue`. Serialization: `to_kdl(*, indent=0, indent_str="    ") -> str`.
+- **KdlValue** (`__slots__`, immutable) — Immutable typed value with `value`, `span`, `type_annotation`. Factories: `create(value, type_annotation=None)` (Python primitive → inferred KDL literal), `keyword(raw, type_annotation=None)` (raw passthrough wrapped in `_Keyword` sentinel), `from_cst(val: CSTValue) -> KdlValue`. Serialization: `to_kdl(*, indent=0, indent_str="    ") -> str`.
 - **Reader[T_node, R]** — ABC with `on_node(node, ctx)`, `error_node(node, message, ctx)`, `finalize(nodes, diagnostics)`.
 - **Walker[T_node]** — Tree walker with `walk()`, `walk_children()`, and `walk_document(document: CSTDocument | KdlDocument | str)`.
 - **WalkContext[T_node]** (`@dataclass(slots=True)`) — Passed to `Reader.on_node`: attributes `node`, `parent`, `index`, `depth`; methods `walk_children() -> list[T_node]`, `error(message, *, span=None, hint="", code="", label=None, notes=None)`, `warning(message, *, span=None, hint="", code="", label=None, notes=None)`, `push(segment)`, `pop()`.
@@ -205,7 +208,7 @@ except KDLParseError as e:
     e.hint   # actionable, non-empty string
     e.msg    # "Unterminated raw string"
     e.line   # 1
-    e.col    # 7
+    e.col    # 8
 ```
 
 `PARSE_ERROR_CODES` is a `frozenset[str]` of all category codes — useful for self-doc and exhaustiveness checks.
@@ -243,7 +246,7 @@ Codes are path-like, lowercase-kebab, and extensible. Adding a new category = on
 | `escline-comment-continuation` | single-line `//` comment cannot follow an escline `\` across lines |
 
 ## Conventions
-- All core data model, reader, and selector AST classes (`KdlDocument`, `KdlNode`, `KdlValue`, `_Keyword`, `ReadDiagnostic`, `DiagnosticCollector`, `WalkContext`, and selector AST dataclasses) use `@dataclass(slots=True)` (no per-instance `__dict__`).
+- Core tree classes (`KdlDocument`, `KdlNode`, `KdlValue`) use manual `__slots__`; reader and selector AST classes (`_Keyword`, `ReadDiagnostic`, `DiagnosticCollector`, `WalkContext`, and selector AST dataclasses) use `@dataclass(slots=True)` (no per-instance `__dict__`).
 - `KdlValue` is frozen (immutable); constructed via `KdlValue.create()` or `KdlValue.keyword()`.
 - `KdlNode` and `KdlDocument` are mutable. `args` and `children` are `list[KdlValue]` / `list[KdlNode]`; `properties` is `dict[str, KdlValue]`. `KdlDocument.nodes` is `list[KdlNode]`.
 - `KdlNode.create()`, `add_arg()`, and `set_prop()` auto-wrap raw Python primitives (`str`, `int`, `float`, `bool`, `None`) into `KdlValue` while still accepting `KdlValue` instances directly; `add_arg()` and `set_prop()` also accept an optional `type_annotation` keyword argument.

@@ -56,7 +56,7 @@ Synthetic KDL 2.0 benchmark (nested blocks, type annotations, properties, positi
 | [`ckdl`](https://github.com/tjol/ckdl) `1.0` | C11 extension (v2 + v1) | 0.25 ms (`20.7 MB/s`) | 4.75 ms (`20.2 MB/s`) | 24.91 ms (`19.2 MB/s`) | 2.47 ms (`38.8 MB/s`) |
 
 >[!NOTE]
-> `parse()` wires `parent`/`document` back-references and lazy source spans; `KDL2CSTParser` eagerly builds spans for every raw entry. See [benchmarks/README.md](benchmarks/README.md) for full workloads (Unicode, multiline/raw strings, deep nesting, slashdash, fail syntax, cold start) or run `benchmarks/compare.py`.
+> `parse()` wires `parent`/`document` back-references and lazy source spans; `KDL2CSTParser` eagerly builds spans for every raw entry. See [benchmarks/README.md](https://github.com/vypivshiy/kdlquery/blob/master/benchmarks/README.md) for full workloads (Unicode, multiline/raw strings, deep nesting, slashdash, fail syntax, cold start) or run `benchmarks/compare.py`.
 
 ## Choosing the right API
 
