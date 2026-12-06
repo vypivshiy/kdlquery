@@ -54,6 +54,39 @@ _IDENT_PAT = (
     r'[^\\/(){};\[\]"=#\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\n\r\u0085\u000b\u000c\u2028\u2029]+'
 )
 _IDENT_MATCH = re.compile(_IDENT_PAT).match
+_ASCII_IDENT = r"[A-Za-z_][A-Za-z0-9_.\-]*"
+_ASCII_STR = r'"([\x20\x21\x23-\x5b\x5d-\x7e]*)"'
+_RESERVED_TYPES: frozenset[str] = frozenset(f"({r})" for r in _RESERVED_BARE_IDS)
+
+# Pure-ASCII bitmap fast-path matchers (fall back to full Unicode/general paths on miss)
+_NODE_HEAD_FAST = re.compile(
+    rf"(?:(\({_ASCII_IDENT}\)))?({_ASCII_IDENT})"
+    rf"(?: ({_ASCII_IDENT})=(?:"
+    rf"{_ASCII_STR}(?=[ \t\n\r;{{}}]|$)"  # 4: key="str"
+    r"|(-?[0-9]+(?:\.([0-9]+))?)(?=[ \t\n\r;{}]|$)"  # 5: key=num, 6: frac
+    r"|(#true|#false|#null)(?=[ \t\n\r;{}]|$)"  # 7: key=#kw
+    rf"|({_ASCII_IDENT})(?=[ \t\n\r;{{}}]|$)"  # 8: key=bare_ident
+    r")|(?=[ \t\n\r;{}]|$))"
+).match
+_ENTRY_FAST = re.compile(
+    r" (?:"
+    rf"({_ASCII_IDENT})=(?:"
+    rf"{_ASCII_STR}(?=[ \t\n\r;{{}}]|$)"  # 2: key="str"
+    r"|(-?[0-9]+(?:\.([0-9]+))?)(?=[ \t\n\r;{}]|$)"  # 3: key=int, 4: key=float
+    r"|(#true|#false|#null)(?=[ \t\n\r;{}]|$)"  # 5: key=#kw
+    rf"|({_ASCII_IDENT})(?=[ \t\n\r;{{}}]|$)"  # 6: key=bare_ident
+    r")"
+    rf"|{_ASCII_STR}(?=\n|\r|;|}}|{{| [A-Za-z0-9_\"#({{]|$)"  # 7: "str" arg
+    r"|(-?[0-9]+(?:\.([0-9]+))?)(?=[ \t\n\r;{}]|$)"  # 8: int arg, 9: float arg
+    r"|(#true|#false|#null)(?=[ \t\n\r;{}]|$)"  # 10: #kw arg
+    rf"|(\({_ASCII_IDENT}\)){_ASCII_STR}(?=[ \t\n\r;{{}}]|$)"  # 11, 12: (type)"str"
+    r"|(\{)[ \t]*\n[ \t]*(?://[\x20-\x7e\t]*\n[ \t]*)*(?=[A-Za-z_}(]|$)"  # 13: open children
+    r")"
+    r"|(\n[ \t]*(?://[\x20-\x7e\t]*\n[ \t]*)*)(?=[A-Za-z_}(]|$)"  # 14: end node + next line
+).match
+_RBRACE_FAST = re.compile(
+    r"\}[ \t]*\n[ \t]*(?://[\x20-\x7e\t]*\n[ \t]*)*(?=[A-Za-z_}(]|$)"
+).match
 _PROP_FAST_MATCH = re.compile(
     rf'({_IDENT_PAT})(?:=(?:'
     rf'"([^"\\\n\r\u0085\u000b\u000c\u2028\u2029]*)"'  # 2: simple string
@@ -949,6 +982,9 @@ def parse_fast(source: str) -> KdlDocument:
     ws_match = _WS_MATCH
     sep_ws_match = _SEP_WS_MATCH
     ident_match = _IDENT_MATCH
+    node_head_fast = _NODE_HEAD_FAST
+    entry_fast = _ENTRY_FAST
+    rbrace_fast = _RBRACE_FAST
     prop_fast_match = _PROP_FAST_MATCH
     hash_fast = _HASH_FAST
     simple_type_match = _SIMPLE_TYPE_MATCH
@@ -958,6 +994,7 @@ def parse_fast(source: str) -> KdlDocument:
     sep_chars = _SEP_CHARS
     digits = _DIGITS
     reserved = _RESERVED_BARE_IDS
+    reserved_types = _RESERVED_TYPES
     obj_new = _obj_new
     kdl_node_cls = KdlNode
     kdl_val_cls = KdlValue
@@ -967,6 +1004,8 @@ def parse_fast(source: str) -> KdlDocument:
     kv_set_start = _kv_set_start
     kv_set_end = _kv_set_end
     kv_set_src = _kv_set_src
+    _int = int
+    _float = float
 
     pos = 0
     pending_escline = False
@@ -1004,9 +1043,6 @@ def parse_fast(source: str) -> KdlDocument:
                     "Expected identifier, got TokenType.RBRACE",
                     "expected-identifier",
                 )
-            pos += 1
-            last_tok_end = pos
-            pending_escline = False
             closed_node = stack.pop()
             if stack:
                 cur_parent = stack[-1]
@@ -1015,7 +1051,19 @@ def parse_fast(source: str) -> KdlDocument:
                 cur_parent = None
                 cur_children = root_nodes
 
-            # Fast path: '}' immediately followed by newline (99% of blocks)
+            # Ultra-fast path: '}' followed by newline + indent (+ ASCII comments) + next ASCII node/}/EOF
+            rm = rbrace_fast(source, pos)
+            if rm is not None:
+                closed_node._end_offset = pos + 1
+                pos = rm.end()
+                pending_escline = False
+                continue
+
+            pos += 1
+            last_tok_end = pos
+            pending_escline = False
+
+            # Fast path: '}' immediately followed by newline
             if pos < src_len and source[pos] == "\n":
                 closed_node._end_offset = last_tok_end
                 sm = sep_ws_match(source, pos)
@@ -1111,59 +1159,75 @@ def parse_fast(source: str) -> KdlDocument:
         # ------------------------------------------------------------------
         # Parse a node: optional (type), name, entries, optional { children }
         # ------------------------------------------------------------------
-        if ch == "(":
-            node_start = pos
-            tm = simple_type_match(source, pos)
-            if tm is not None and tm.group(1) not in reserved:
-                node_type_raw: str | None = tm.group(0)
-                pos = tm.end()
-                pending_escline = False
-                if pos < src_len:
-                    ch = source[pos]
-                    if ch in ws_set or ch == "\\" or (ch == "/" and pos + 1 < src_len and source[pos + 1] in "/*"):
-                        pos, pending_escline = _skip_inline_ws(
-                            source, src_len, pos, False
-                        )
-                        ch = source[pos] if pos < src_len else ""
-                else:
-                    ch = ""
+        hm = node_head_fast(source, pos)
+        hli = 2
+        if hm is not None:
+            name = hm[2]
+            node_type_raw: str | None = hm[1]
+            hli = hm.lastindex or 2
+            if (
+                name not in reserved
+                and (node_type_raw is None or node_type_raw not in reserved_types)
+                and (hli == 2 or (hm[3] not in reserved and (hli != 8 or hm[8] not in reserved)))
+            ):
+                node_start = pos
+                pos = hm.end()
             else:
-                node_type_raw, node_start, pos, pending_escline = _read_type_annotation(
-                    source, src_len, pos, capture_raw=True
-                )
-                pos, pending_escline = _skip_inline_ws(
-                    source, src_len, pos, pending_escline
-                )
-                ch = source[pos] if pos < src_len else ""
-        else:
-            node_type_raw = None
-            node_start = pos
+                hm = None
+                hli = 2
 
-        # Node name (fast path for bare identifier)
-        if ch and ch not in bare_ident_exclude:
-            m = ident_match(source, pos)
-            if m is None:
-                raise _make_err(
-                    source,
-                    pos,
-                    f"Unexpected character {ch!r}",
-                    "unexpected-character",
-                )
-            name = m.group(0)
-            if name in reserved:
-                raise _make_err(
-                    source,
-                    pos,
-                    f"Reserved identifier {name!r} is not valid as a bare identifier in KDL2",
-                    "reserved-bare-identifier",
-                )
-            pos = m.end()
-        else:
-            name, pos = _read_identifier(source, src_len, pos)
+        if hm is None:
+            if ch == "(":
+                node_start = pos
+                tm = simple_type_match(source, pos)
+                if tm is not None and tm.group(1) not in reserved:
+                    node_type_raw = tm.group(0)
+                    pos = tm.end()
+                    pending_escline = False
+                    if pos < src_len:
+                        ch = source[pos]
+                        if ch in ws_set or ch == "\\" or (ch == "/" and pos + 1 < src_len and source[pos + 1] in "/*"):
+                            pos, pending_escline = _skip_inline_ws(
+                                source, src_len, pos, False
+                            )
+                            ch = source[pos] if pos < src_len else ""
+                    else:
+                        ch = ""
+                else:
+                    node_type_raw, node_start, pos, pending_escline = _read_type_annotation(
+                        source, src_len, pos, capture_raw=True
+                    )
+                    pos, pending_escline = _skip_inline_ws(
+                        source, src_len, pos, pending_escline
+                    )
+                    ch = source[pos] if pos < src_len else ""
+            else:
+                node_type_raw = None
+                node_start = pos
+
+            # Node name (fast path for bare identifier)
+            if ch and ch not in bare_ident_exclude:
+                m = ident_match(source, pos)
+                if m is None:
+                    raise _make_err(
+                        source,
+                        pos,
+                        f"Unexpected character {ch!r}",
+                        "unexpected-character",
+                    )
+                name = m.group(0)
+                if name in reserved:
+                    raise _make_err(
+                        source,
+                        pos,
+                        f"Reserved identifier {name!r} is not valid as a bare identifier in KDL2",
+                        "reserved-bare-identifier",
+                    )
+                pos = m.end()
+            else:
+                name, pos = _read_identifier(source, src_len, pos)
 
         pending_escline = False
-        prev_end = pos
-        last_tok_end = pos
 
         # Allocate KdlNode directly in-flight
         node = obj_new(kdl_node_cls)
@@ -1183,8 +1247,158 @@ def parse_fast(source: str) -> KdlDocument:
         node.parent = cur_parent
         cur_children.append(node)
 
+        # Populate first property if batched into _NODE_HEAD_FAST
+        if hli != 2 and hm is not None:
+            kv = obj_new(kdl_val_cls)
+            if hli == 4:
+                kv_set_value(kv, hm[4])
+            elif hli == 5:
+                kv_set_value(kv, _int(hm[5]) if hm[6] is None else _float(hm[5]))
+            elif hli == 7:
+                kv_set_value(kv, hash_fast[hm[7]])
+            else:
+                kv_set_value(kv, hm[8])
+            kv_set_type(kv, None)
+            kv_set_span(kv, None)
+            kv_set_start(kv, hm.start(3))
+            kv_set_end(kv, pos)
+            kv_set_src(kv, src_idx)
+            node_props[hm[3]] = kv
+
         # ------------------------------------------------------------------
-        # Entries loop (hot path!)
+        # Ultra-fast ASCII entries loop (handles ~99% of typical KDL lines)
+        # ------------------------------------------------------------------
+        fast_done = False
+        while True:
+            em = entry_fast(source, pos)
+            if em is None:
+                break
+            li = em.lastindex
+            if li == 2:
+                k = em[1]
+                if k in reserved:
+                    break
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, em[2])
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_props[k] = kv
+                pos = val_end
+            elif li == 3:
+                k = em[1]
+                if k in reserved:
+                    break
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, _int(em[3]) if em[4] is None else _float(em[3]))
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_props[k] = kv
+                pos = val_end
+            elif li == 14:
+                node._end_offset = pos
+                pos = em.end()
+                fast_done = True
+                break
+            elif li == 5:
+                k = em[1]
+                if k in reserved:
+                    break
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, hash_fast[em[5]])
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_props[k] = kv
+                pos = val_end
+            elif li == 13:
+                pos = em.end()
+                stack.append(node)
+                cur_parent = node
+                cur_children = node_children
+                fast_done = True
+                break
+            elif li == 6:
+                k = em[1]
+                v = em[6]
+                if k in reserved or v in reserved:
+                    break
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, v)
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_props[k] = kv
+                pos = val_end
+            elif li == 7:
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, em[7])
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_args.append(kv)
+                pos = val_end
+            elif li == 12:
+                ta = em[11]
+                if ta in reserved_types:
+                    break
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, em[12])
+                kv_set_type(kv, ta)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_args.append(kv)
+                pos = val_end
+            elif li == 8:
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, _int(em[8]) if em[9] is None else _float(em[8]))
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_args.append(kv)
+                pos = val_end
+            elif li == 10:
+                val_end = em.end()
+                kv = obj_new(kdl_val_cls)
+                kv_set_value(kv, hash_fast[em[10]])
+                kv_set_type(kv, None)
+                kv_set_span(kv, None)
+                kv_set_start(kv, pos + 1)
+                kv_set_end(kv, val_end)
+                kv_set_src(kv, src_idx)
+                node_args.append(kv)
+                pos = val_end
+
+        if fast_done:
+            continue
+
+        prev_end = pos
+        last_tok_end = pos
+
+        # ------------------------------------------------------------------
+        # General entries loop (handles Unicode, escapes, comments, etc.)
         # ------------------------------------------------------------------
         need_tail_loop = False
         stop_ch = ""
