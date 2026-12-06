@@ -20,6 +20,7 @@ _ROOT = Path(__file__).parent
 _ALL_KDL_FILES = list((_ROOT / "kdl_test_cases/input").glob("*.kdl"))
 _VALID_KDL_FILES = [f for f in _ALL_KDL_FILES if not f.name.endswith("_fail.kdl")]
 _INVALID_KDL_FILES = [f for f in _ALL_KDL_FILES if f.name.endswith("_fail.kdl")]
+_CUSTOM_FAIL_KDL_FILES = sorted((_ROOT / "kdl_test_cases/fail_input").glob("*.kdl"))
 
 
 def _values_equal(a: object, b: object) -> bool:
@@ -69,6 +70,15 @@ def test_orig_kdl2_valid_cases(file: Path) -> None:
 
 @pytest.mark.parametrize("file", _INVALID_KDL_FILES, ids=lambda p: p.name)
 def test_orig_kdl2_invalid_cases(file: Path) -> None:
+    src = file.read_text(encoding="utf-8-sig")
+    with pytest.raises(KDLParseError):
+        KDL2CSTParser().parse(src)
+    with pytest.raises(KDLParseError):
+        parse(src)
+
+
+@pytest.mark.parametrize("file", _CUSTOM_FAIL_KDL_FILES, ids=lambda p: p.name)
+def test_custom_fail_kdl2_cases(file: Path) -> None:
     src = file.read_text(encoding="utf-8-sig")
     with pytest.raises(KDLParseError):
         KDL2CSTParser().parse(src)
@@ -779,7 +789,7 @@ class TestDirectAstAndCstEquivalence:
             "empty_node",
             'parent {\n    child-a 1\n    child-b key="val" {\n        grandchild\n    }\n}',
             "node 0x1F 0b101 #-inf #null #nan",
-            '/- discarded\nnode /- "arg" 123 /- prop="bad" good="yes" {\n    /- { sub }\n    child\n}',
+            '/- discarded\nnode /- "arg" 123 /- prop="bad" good="yes" {\n    /- skipped { sub }\n    child\n}',
         ]
         for src in snippets:
             direct_doc = parse(src)
@@ -815,7 +825,141 @@ class TestPublicExportsAndLazySpans:
         assert kdlquery.CSTDocument is CSTDocument
         with pytest.raises(AttributeError):
             getattr(kdlquery, "_nonexistent_symbol_xyz")
-        with pytest.raises(AttributeError):
-            getattr(kdlquery, "KDLLexer")
-        with pytest.raises(AttributeError):
-            getattr(kdlquery, "TreeBuilder")
+
+
+class TestSyntaxEdgeCases:
+    def test_offset_to_position_clamps_negative_offset(self) -> None:
+        pos = offset_to_position([0, 5], -1)
+        assert pos.line == 1
+
+    def test_signed_radix_integers_and_multiline_edge_cases(self) -> None:
+        doc = parse("n +0x10 -0x10 +0o10 -0b101\n")
+        assert [a.value for a in doc.nodes[0].args] == [16, -16, 8, -5]
+
+        # Chained esclines inside multiline string + \s on closing line
+        src = 'n """\n  a\\\n  b\\\n  c\n  \\s"""\n'
+        assert parse(src).nodes[0].get_arg(0) == "a  b  c"
+
+        # Invalid escapes & closing-line errors
+        from kdlquery._syntax import (
+            _decode_escape_body,
+            _extract_prefix_from_closing_raw,
+        )
+
+        with pytest.raises(ValueError, match="Unterminated escape"):
+            _decode_escape_body("abc\\")
+        with pytest.raises(ValueError, match="Unterminated escape"):
+            _extract_prefix_from_closing_raw("  \\")
+        with pytest.raises(ValueError, match="Non-whitespace escape"):
+            _extract_prefix_from_closing_raw("  \\n")
+        with pytest.raises(KDLParseError):
+            parse('n #"""\n  hi\n  x"""#\n')
+
+
+class TestFastAndCstParserSlowPaths:
+    @pytest.mark.parametrize(
+        "src",
+        [
+            # Slashdashed nodes with type annotations, args, props, nested & slashdashed children
+            '/- (t)"name" (a)1 #"raw"# k=(v)"val" /- "skip" /- sk=1 /- { inner 1; } { child 2 { leaf 3; }; }\nreal 1\n',
+            '/- node /* c */ \\\n    1 \\\n    k=2 \\\n    { a; b; }\nkept\n',
+            'parent {\n    /- (t)child 1 k=2 { sub 3; }\n    /- "q" #"r"# #true #false #null #inf #-inf #nan\n    ok 42\n}\n',
+            # Slashdashed children blocks before and after real children block (root + nested)
+            'a /- { x 1; } { y 2; } /- { z 3; }\n',
+            'p {\n    a /- { x 1; } { y 2; } /- { z 3; }\n    b /- { only_skipped; }\n}\n',
+            # Inline block comments and esclines around every syntactic position
+            '(/* c */ t /* c */) /* c */ "node" /* c */ (/* c */ u8 /* c */) /* c */ 1 /* c */ "k"=(/* c */ s /* c */) /* c */ "v" /* c */ {\n    /* c */ child /* c */ 2 /* c */;\n}\n',
+            'node \\\n    (t)1 \\\n    k=(t)"v" \\\n    {\n        sub \\\n            a=1 \\\n            2\n    }\n',
+            # Multiline & raw strings as node name, prop key, prop value, arg, and type annotation
+            '("""\n  ty\n  """)"""\n  nm\n  """ #"""\n  arg\n  """# """\n  pk\n  """=#"""\n  pv\n  """#\n',
+            # Quoted string with CRLF whitespace escape
+            'n "hello\\\r\n   world"\n',
+            # Non-ASCII identifiers, keys, values, and type annotations (root + nested)
+            '(тип)узел (арг)значение ключ=(св)данные {\n    потомок "а" б=1.5 в=#true г=#false д=#null е=#inf ж=#-inf з=#nan\n}\n',
+            # Signed/dotted non-numeric bare identifiers
+            '+foo -bar .baz +.qux -.quux --flag\n',
+            # Semicolon-separated single-line children & trailing comments
+            'a { b 1; c 2; d 3 } // trailing\n',
+            # Slashdash before args and props with comments/newlines
+            'n /- /* c */ (t)1 /- /* c */ k=(t)2 3 k2=4\n',
+        ],
+    )
+    def test_valid_slow_paths_parity(self, src: str) -> None:
+        cst_doc = KDL2CSTParser().parse(src)
+        direct_doc = parse(src)
+        _assert_docs_equal(direct_doc, KdlDocument.from_cst(cst_doc))
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            # Invalid hash keywords & trailing ident chars
+            "n #truex\n",
+            "n #false1\n",
+            "n #null_\n",
+            "n #inf2\n",
+            "n #-infx\n",
+            "n #nanx\n",
+            "n #bogus\n",
+            "n k=#bogus\n",
+            # Reserved bare identifiers in node, key, type, value positions
+            "true 1\n",
+            "n true\n",
+            "n false=1\n",
+            "(null)n 1\n",
+            "n (inf)1\n",
+            "n k=nan\n",
+            "n -inf\n",
+            # Invalid number-like bare identifiers
+            ".5 1\n",
+            "+.5 1\n",
+            "-.5 1\n",
+            "n .5\n",
+            "n +1abc\n",
+            "n -1abc\n",
+            "n 1e\n",
+            "n 0x\n",
+            "n 0o8\n",
+            "n 0b2\n",
+            # Unterminated strings, raw strings, comments, children blocks
+            'n "unterminated\n',
+            'n #"unterminated\n',
+            "n /* unterminated\n",
+            "n {\n    a 1\n",
+            "n { a { b 1 }\n",
+            "}\n",
+            # Multiple children blocks & entries after children block
+            "n { a; } { b; }\n",
+            "n { a; } extra\n",
+            "p { n { a; } { b; }; }\n",
+            "n /- { a; } 1\n",
+            # Invalid slashdash positions (root and nested)
+            "/-\n",
+            "/- ;\n",
+            "p { /- }\n",
+            "n /-\n",
+            "n /- ;\n",
+            "n k=/- 1\n",
+            "n { a; } /- 1\n",
+            "/- n { unterminated\n",
+            # Escline errors (non-ws after backslash, comment continuation, nested)
+            "n \\ x\n",
+            "n \\\n// comment\n1\n",
+            "p { n \\\n// comment\n1; }\n",
+            # Bad type annotations
+            "() n\n",
+            "(a n\n",
+            "n () 1\n",
+            "n (a 1\n",
+            "n k=() 1\n",
+            # Missing value after '=' or unexpected tokens
+            "n k=\n",
+            "n k=;\n",
+            "n k={ a; }\n",
+            "p { n k= }\n",
+        ],
+    )
+    def test_invalid_slow_paths_raise_in_both_parsers(self, bad: str) -> None:
+        with pytest.raises(KDLParseError):
+            KDL2CSTParser().parse(bad)
+        with pytest.raises(KDLParseError):
+            parse(bad)

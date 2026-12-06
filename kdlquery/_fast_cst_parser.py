@@ -654,6 +654,7 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                 continue
 
             # General tail loop after closing a children block
+            saw_sep_in_tail = False
             while True:
                 pos, pending_escline, line, col_base = _skip_inline_ws_lines(
                     source, src_len, pos, pending_escline, line, col_base
@@ -675,7 +676,7 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                         last_end_pos = new_tuple(
                             pos_cls, (disc_end, line, disc_end + col_base)
                         )
-                        pos, pending_escline, _, line, col_base, sep_pos = (
+                        pos, pending_escline, sep_saw, line, col_base, sep_pos = (
                             _skip_separators_lines(
                                 source,
                                 src_len,
@@ -688,6 +689,9 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                         )
                         if sep_pos is not None:
                             last_end_pos = sep_pos
+                        if sep_saw:
+                            saw_sep_in_tail = True
+                            break
                         continue
                     raise _make_err(
                         source,
@@ -723,26 +727,23 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                 )
             )
 
-            if not stack:
-                pos, pending_escline, saw_sep, line, col_base, _ = (
-                    _skip_separators_lines(
-                        source, src_len, pos, pending_escline, line, col_base
-                    )
-                )
-                if not saw_sep and pos < src_len:
-                    raise _make_err(
-                        source,
-                        pos,
-                        "Expected newline or semicolon after node",
-                        "expected-eol",
-                    )
-            else:
-                pos, pending_escline, _, line, col_base, _ = _skip_separators_lines(
-                    source, src_len, pos, pending_escline, line, col_base
+            pos, pending_escline, saw_sep, line, col_base, _ = _skip_separators_lines(
+                source, src_len, pos, pending_escline, line, col_base
+            )
+            if (
+                not (saw_sep or saw_sep_in_tail)
+                and pos < src_len
+                and (not stack or source[pos] != "}")
+            ):
+                raise _make_err(
+                    source,
+                    pos,
+                    "Expected newline or semicolon after node",
+                    "expected-eol",
                 )
             continue
 
-        # Slashdashed node (or slashdashed block inside children)
+        # Slashdashed node
         if ch == "/" and pos + 1 < src_len and source[pos + 1] == "-":
             pos += 2
             pos, pending_escline, _, line, col_base, _ = _skip_separators_lines(
@@ -751,22 +752,15 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
             disc_start = pos
             pos, _, pending_escline = _discard_node(source, src_len, pos)
             line, col_base = _advance_lines(source, disc_start, pos, line, col_base)
-            if not stack:
-                pos, pending_escline, saw_sep, line, col_base, _ = (
-                    _skip_separators_lines(
-                        source, src_len, pos, pending_escline, line, col_base
-                    )
-                )
-                if not saw_sep and pos < src_len:
-                    raise _make_err(
-                        source,
-                        pos,
-                        "Expected newline or semicolon after node",
-                        "expected-eol",
-                    )
-            else:
-                pos, pending_escline, _, line, col_base, _ = _skip_separators_lines(
-                    source, src_len, pos, pending_escline, line, col_base
+            pos, pending_escline, saw_sep, line, col_base, _ = _skip_separators_lines(
+                source, src_len, pos, pending_escline, line, col_base
+            )
+            if not saw_sep and pos < src_len and (not stack or source[pos] != "}"):
+                raise _make_err(
+                    source,
+                    pos,
+                    "Expected newline or semicolon after node",
+                    "expected-eol",
                 )
             continue
 

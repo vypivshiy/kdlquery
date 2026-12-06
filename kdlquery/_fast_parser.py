@@ -839,14 +839,10 @@ def _discard_entry(source: str, src_len: int, pos: int) -> tuple[int, int, bool]
 
 
 def _discard_node(source: str, src_len: int, pos: int) -> tuple[int, int, bool]:
-    """Parse and discard one node (or standalone children block).
+    """Parse and discard one slashdashed node.
 
     Returns ``(pos, last_tok_end, pending_escline)``.
     """
-    if pos < src_len and source[pos] == "{":
-        pos, last_end = _discard_children_block(source, src_len, pos)
-        return pos, last_end, False
-
     pending_escline = False
     if pos < src_len and source[pos] == "(":
         _, _, pos, pending_escline = _read_type_annotation(
@@ -1060,6 +1056,7 @@ def parse_fast(source: str) -> KdlDocument:
                 continue
 
             # General tail loop after closing a children block
+            saw_sep_in_tail = False
             while True:
                 pos, pending_escline = _skip_inline_ws(
                     source, src_len, pos, pending_escline
@@ -1076,11 +1073,14 @@ def parse_fast(source: str) -> KdlDocument:
                         pos, last_tok_end = _discard_children_block(
                             source, src_len, pos
                         )
-                        pos, pending_escline, _, sep_end = _skip_separators(
+                        pos, pending_escline, sep_saw, sep_end = _skip_separators(
                             source, src_len, pos, False, track_sep_end=True
                         )
                         if sep_end >= 0:
                             last_tok_end = sep_end
+                        if sep_saw:
+                            saw_sep_in_tail = True
+                            break
                         continue
                     raise _make_err(
                         source,
@@ -1100,42 +1100,36 @@ def parse_fast(source: str) -> KdlDocument:
 
             closed_node._end_offset = last_tok_end
 
-            if not stack:
-                pos, pending_escline, saw_sep, _ = _skip_separators(
-                    source, src_len, pos, pending_escline
-                )
-                if not saw_sep and pos < src_len:
-                    raise _make_err(
-                        source,
-                        pos,
-                        "Expected newline or semicolon after node",
-                        "expected-eol",
-                    )
-            else:
-                pos, pending_escline, _, _ = _skip_separators(
-                    source, src_len, pos, pending_escline
+            pos, pending_escline, saw_sep, _ = _skip_separators(
+                source, src_len, pos, pending_escline
+            )
+            if (
+                not (saw_sep or saw_sep_in_tail)
+                and pos < src_len
+                and (not stack or source[pos] != "}")
+            ):
+                raise _make_err(
+                    source,
+                    pos,
+                    "Expected newline or semicolon after node",
+                    "expected-eol",
                 )
             continue
 
-        # Slashdashed node (or slashdashed block inside children)
+        # Slashdashed node
         if ch == "/" and pos + 1 < src_len and source[pos + 1] == "-":
             pos += 2
             pos, pending_escline, _, _ = _skip_separators(source, src_len, pos, False)
             pos, _, pending_escline = _discard_node(source, src_len, pos)
-            if not stack:
-                pos, pending_escline, saw_sep, _ = _skip_separators(
-                    source, src_len, pos, pending_escline
-                )
-                if not saw_sep and pos < src_len:
-                    raise _make_err(
-                        source,
-                        pos,
-                        "Expected newline or semicolon after node",
-                        "expected-eol",
-                    )
-            else:
-                pos, pending_escline, _, _ = _skip_separators(
-                    source, src_len, pos, pending_escline
+            pos, pending_escline, saw_sep, _ = _skip_separators(
+                source, src_len, pos, pending_escline
+            )
+            if not saw_sep and pos < src_len and (not stack or source[pos] != "}"):
+                raise _make_err(
+                    source,
+                    pos,
+                    "Expected newline or semicolon after node",
+                    "expected-eol",
                 )
             continue
 
