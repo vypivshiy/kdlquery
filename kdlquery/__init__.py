@@ -70,7 +70,9 @@ if not TYPE_CHECKING:
         if submodule_name is not None:
             module = importlib.import_module(submodule_name, __name__)
             value = getattr(module, name)
-            globals()[name] = value  # Cache in module dict so subsequent lookups are O(1)
+            globals()[name] = (
+                value  # Cache in module dict so subsequent lookups are O(1)
+            )
             return value
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

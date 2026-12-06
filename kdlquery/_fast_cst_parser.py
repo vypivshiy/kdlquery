@@ -87,9 +87,7 @@ _CST_ENTRY_FAST = re.compile(
     r"|(\n[ \t]*(?://[\x20-\x7e\t]*\n[ \t]*)+)(?=[A-Za-z_}(]|$)"  # 15: end node + comment line(s)
 ).match
 
-_CST_RBRACE_SINGLE_FAST = re.compile(
-    r"\}[ \t]*(\n)[ \t]*(?=[A-Za-z_}(]|$)"
-).match
+_CST_RBRACE_SINGLE_FAST = re.compile(r"\}[ \t]*(\n)[ \t]*(?=[A-Za-z_}(]|$)").match
 
 _CST_RBRACE_COMMENT_FAST = re.compile(
     r"\}[ \t]*\n[ \t]*(?://[\x20-\x7e\t]*\n[ \t]*)+(?=[A-Za-z_}(]|$)"
@@ -136,7 +134,9 @@ def _skip_inline_ws_lines(
                 nxt = source[pos + 1]
                 if nxt == "*":
                     new_pos = _consume_block_comment(source, pos)
-                    line, col_base = _advance_lines(source, pos, new_pos, line, col_base)
+                    line, col_base = _advance_lines(
+                        source, pos, new_pos, line, col_base
+                    )
                     pos = new_pos
                     continue
                 if nxt == "/":
@@ -236,7 +236,9 @@ def _skip_separators_lines(
                     continue
                 if nxt == "*":
                     new_pos = _consume_block_comment(source, pos)
-                    line, col_base = _advance_lines(source, pos, new_pos, line, col_base)
+                    line, col_base = _advance_lines(
+                        source, pos, new_pos, line, col_base
+                    )
                     pos = new_pos
                     continue
             break
@@ -287,7 +289,10 @@ def _read_identifier_cst(
     if ch in _DIGITS:
         _read_number(source, src_len, pos)
         raise _make_err(
-            source, pos, "Expected identifier, got TokenType.NUMBER", "expected-identifier"
+            source,
+            pos,
+            "Expected identifier, got TokenType.NUMBER",
+            "expected-identifier",
         )
     if ch in "+-":
         if pos + 1 < src_len:
@@ -658,10 +663,8 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                 tc = source[pos]
                 if tc == "/" and pos + 1 < src_len and source[pos + 1] == "-":
                     pos += 2
-                    pos, pending_escline, _, line, col_base, _ = (
-                        _skip_separators_lines(
-                            source, src_len, pos, False, line, col_base
-                        )
+                    pos, pending_escline, _, line, col_base, _ = _skip_separators_lines(
+                        source, src_len, pos, False, line, col_base
                     )
                     if pos < src_len and source[pos] == "{":
                         disc_start = pos
@@ -850,7 +853,11 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                     node_entries.append(
                         new_tuple(
                             prop_cls,
-                            (k_id, v_obj, new_tuple(span_cls, (k_start_pos, v_end_pos))),
+                            (
+                                k_id,
+                                v_obj,
+                                new_tuple(span_cls, (k_start_pos, v_end_pos)),
+                            ),
                         )
                     )
             else:
@@ -898,9 +905,7 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                         pos_cls, (type_end, line, type_end + col_base)
                     )
                     ta_span = new_tuple(span_cls, (type_start_pos, type_end_pos))
-                    node_type_ann = new_tuple(
-                        ta_cls, (node_type_raw or "", ta_span)
-                    )
+                    node_type_ann = new_tuple(ta_cls, (node_type_raw or "", ta_span))
                     pos, pending_escline, line, col_base = _skip_inline_ws_lines(
                         source, src_len, type_end, pending_escline, line, col_base
                     )
@@ -972,7 +977,9 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                     new_tuple(
                         prop_cls,
                         (
-                            new_tuple(id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))),
+                            new_tuple(
+                                id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))
+                            ),
                             new_tuple(
                                 val_cls,
                                 (
@@ -1004,7 +1011,9 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                     new_tuple(
                         prop_cls,
                         (
-                            new_tuple(id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))),
+                            new_tuple(
+                                id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))
+                            ),
                             new_tuple(
                                 val_cls,
                                 (
@@ -1057,7 +1066,9 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                     new_tuple(
                         prop_cls,
                         (
-                            new_tuple(id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))),
+                            new_tuple(
+                                id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))
+                            ),
                             new_tuple(
                                 val_cls,
                                 (
@@ -1092,7 +1103,10 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                 cur_children = node_children
                 end_em = em.end()
                 nl_off = pos + 2
-                if source[nl_off] == "\n" and source.find("\n", nl_off + 1, end_em) == -1:
+                if (
+                    source[nl_off] == "\n"
+                    and source.find("\n", nl_off + 1, end_em) == -1
+                ):
                     line += 1
                     col_base = -nl_off
                 else:
@@ -1118,8 +1132,12 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                     new_tuple(
                         prop_cls,
                         (
-                            new_tuple(id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))),
-                            new_tuple(id_cls, (v, v, new_tuple(span_cls, (v_sp, v_ep)))),
+                            new_tuple(
+                                id_cls, (k, k, new_tuple(span_cls, (k_sp, k_ep)))
+                            ),
+                            new_tuple(
+                                id_cls, (v, v, new_tuple(span_cls, (v_sp, v_ep)))
+                            ),
                             new_tuple(span_cls, (k_sp, v_ep)),
                         ),
                     )
@@ -1171,7 +1189,8 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                                     source[ta_start:val_end],
                                     v_span,
                                     new_tuple(
-                                        ta_cls, (ta, new_tuple(span_cls, (ta_sp, ta_ep)))
+                                        ta_cls,
+                                        (ta, new_tuple(span_cls, (ta_sp, ta_ep))),
                                     ),
                                 ),
                             ),
@@ -1774,7 +1793,11 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                         (
                             new_tuple(
                                 id_cls,
-                                (str_val, str_raw, new_tuple(span_cls, (entry_sp, tok_ep))),
+                                (
+                                    str_val,
+                                    str_raw,
+                                    new_tuple(span_cls, (entry_sp, tok_ep)),
+                                ),
                             ),
                             v_obj,
                             new_tuple(span_cls, (entry_sp, v_ep)),
@@ -1797,7 +1820,8 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                         arg_cls,
                         (
                             new_tuple(
-                                val_cls, (val, source[entry_start:val_end], v_span, None)
+                                val_cls,
+                                (val, source[entry_start:val_end], v_span, None),
                             ),
                             v_span,
                         ),
@@ -2028,7 +2052,8 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
                         arg_cls,
                         (
                             new_tuple(
-                                val_cls, (val, source[entry_start:val_end], v_span, None)
+                                val_cls,
+                                (val, source[entry_start:val_end], v_span, None),
                             ),
                             v_span,
                         ),
@@ -2350,4 +2375,6 @@ def _parse_cst_fast_impl(source: str) -> CSTDocument:
         if src_len == doc_start_pos.offset
         else new_tuple(pos_cls, (src_len, line, src_len + col_base))
     )
-    return new_tuple(doc_cls, (root_nodes, new_tuple(span_cls, (doc_start_pos, doc_end_pos))))
+    return new_tuple(
+        doc_cls, (root_nodes, new_tuple(span_cls, (doc_start_pos, doc_end_pos)))
+    )

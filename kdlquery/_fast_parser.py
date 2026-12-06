@@ -31,12 +31,8 @@ from .types import KDLParseError, _SourceIndex
 
 # Character sets for O(1) membership checks
 _DISALLOWED_IDENT_CHARS: frozenset[str] = frozenset('\\/(){};[]"=#')
-_NON_IDENT_SET: frozenset[str] = (
-    _DISALLOWED_IDENT_CHARS | _UNICODE_SPACES | _NEWLINES
-)
-_BARE_IDENT_EXCLUDE: frozenset[str] = (
-    _NON_IDENT_SET | frozenset("0123456789+-.")
-)
+_NON_IDENT_SET: frozenset[str] = _DISALLOWED_IDENT_CHARS | _UNICODE_SPACES | _NEWLINES
+_BARE_IDENT_EXCLUDE: frozenset[str] = _NON_IDENT_SET | frozenset("0123456789+-.")
 _ENTRY_STOP_SET: frozenset[str] = _NEWLINES | frozenset({";", "}", "{"})
 _SEP_CHARS: frozenset[str] = _NEWLINES | frozenset({";"})
 _DIGITS: frozenset[str] = frozenset("0123456789")
@@ -44,15 +40,11 @@ _RADIX_PREFIXES: frozenset[str] = frozenset("xXoObB")
 
 # Small specialized compiled regexes (much faster than a 12-branch alternation)
 _BLOCK_COMMENT_SEARCH_RE = re.compile(r"/\*|\*/")
-_WS_MATCH = re.compile(
-    r"[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+"
-).match
+_WS_MATCH = re.compile(r"[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+").match
 _SEP_WS_MATCH = re.compile(
     r"[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\n\r\u0085\u000b\u000c\u2028\u2029;]+"
 ).match
-_IDENT_PAT = (
-    r'[^\\/(){};\[\]"=#\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\n\r\u0085\u000b\u000c\u2028\u2029]+'
-)
+_IDENT_PAT = r'[^\\/(){};\[\]"=#\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\n\r\u0085\u000b\u000c\u2028\u2029]+'
 _IDENT_MATCH = re.compile(_IDENT_PAT).match
 _ASCII_IDENT = r"[A-Za-z_][A-Za-z0-9_.\-]*"
 _ASCII_STR = r'"([\x20\x21\x23-\x5b\x5d-\x7e]*)"'
@@ -88,30 +80,26 @@ _RBRACE_FAST = re.compile(
     r"\}[ \t]*\n[ \t]*(?://[\x20-\x7e\t]*\n[ \t]*)*(?=[A-Za-z_}(]|$)"
 ).match
 _PROP_FAST_MATCH = re.compile(
-    rf'({_IDENT_PAT})(?:=(?:'
+    rf"({_IDENT_PAT})(?:=(?:"
     rf'"([^"\\\n\r\u0085\u000b\u000c\u2028\u2029]*)"'  # 2: simple string
-    rf'|([0-9]+)(?=[ \t\n\r;{{}}]|$)'  # 3: simple ASCII int
-    rf'|([0-9]+\.[0-9]+)(?=[ \t\n\r;{{}}]|$)'  # 4: simple ASCII float
-    rf'|(#true|#false|#null)(?=[ \t\n\r;{{}}]|$)'  # 5: common keyword
-    rf'))?'
+    rf"|([0-9]+)(?=[ \t\n\r;{{}}]|$)"  # 3: simple ASCII int
+    rf"|([0-9]+\.[0-9]+)(?=[ \t\n\r;{{}}]|$)"  # 4: simple ASCII float
+    rf"|(#true|#false|#null)(?=[ \t\n\r;{{}}]|$)"  # 5: common keyword
+    rf"))?"
 ).match
 _HASH_FAST: dict[str, Any] = {"#true": True, "#false": False, "#null": None}
 _SIMPLE_TYPE_MATCH = re.compile(
     r'\(([^\\/(){};\[\]"=#\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\n\r\u0085\u000b\u000c\u2028\u20290-9+\-.]'
     r'[^\\/(){};\[\]"=#\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\n\r\u0085\u000b\u000c\u2028\u2029]*)\)'
 ).match
-_SIMPLE_STR_MATCH = re.compile(
-    r'"([^"\\\n\r\u0085\u000b\u000c\u2028\u2029]*)"'
-).match
+_SIMPLE_STR_MATCH = re.compile(r'"([^"\\\n\r\u0085\u000b\u000c\u2028\u2029]*)"').match
 _DEC_MATCH = re.compile(
     r"[+-]?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?"
 ).match
 _HEX_MATCH = re.compile(r"[+-]?0[xX][0-9a-fA-F][0-9a-fA-F_]*").match
 _OCT_MATCH = re.compile(r"[+-]?0[oO][0-7][0-7_]*").match
 _BIN_MATCH = re.compile(r"[+-]?0[bB][01][01_]*").match
-_LINE_COMMENT_MATCH = re.compile(
-    r"[^\n\r\u0085\u000b\u000c\u2028\u2029]*"
-).match
+_LINE_COMMENT_MATCH = re.compile(r"[^\n\r\u0085\u000b\u000c\u2028\u2029]*").match
 _SEP_CHAR_SEARCH = re.compile(r"[\n\r\u0085\u000b\u000c\u2028\u2029;]").search
 _MULTILINE_SCAN_SEARCH = re.compile(r'"""|\\').search
 
@@ -251,7 +239,10 @@ def _skip_separators(
         if m is not None:
             end = m.end()
             if not saw_sep:
-                if source[pos] in sep_chars or _SEP_CHAR_SEARCH(source, pos, end) is not None:
+                if (
+                    source[pos] in sep_chars
+                    or _SEP_CHAR_SEARCH(source, pos, end) is not None
+                ):
                     saw_sep = True
             if track_sep_end and saw_sep:
                 for idx in range(end - 1, pos - 1, -1):
@@ -381,9 +372,7 @@ def _read_quoted_or_multiline_string(
             try:
                 value = _decode_quoted(source[pos:end_pos])
             except ValueError as exc:
-                raise _make_err(
-                    source, pos, str(exc), "quoted-string/decode"
-                ) from exc
+                raise _make_err(source, pos, str(exc), "quoted-string/decode") from exc
             return value, end_pos
 
         p += 1
@@ -401,9 +390,7 @@ def _read_raw_string(source: str, src_len: int, pos: int) -> tuple[str, int]:
     hashes = j - pos
 
     if j >= src_len or source[j] != '"':
-        raise _make_err(
-            source, pos, "Unexpected character '#'", "unexpected-character"
-        )
+        raise _make_err(source, pos, "Unexpected character '#'", "unexpected-character")
 
     qlen = 3 if source.startswith('"""', j) else 1
     opening_len = hashes + qlen
@@ -457,9 +444,7 @@ def _read_hash_value(source: str, src_len: int, pos: int) -> tuple[Any, int, boo
     Returns ``(value, end_pos, is_string)``.
     """
     if pos + 1 >= src_len:
-        raise _make_err(
-            source, pos, "Unexpected character '#'", "unexpected-character"
-        )
+        raise _make_err(source, pos, "Unexpected character '#'", "unexpected-character")
     nxt = source[pos + 1]
     if nxt == "t" and source.startswith("#true", pos):
         end = pos + 5
@@ -582,7 +567,10 @@ def _read_identifier(source: str, src_len: int, pos: int) -> tuple[str, int]:
     if ch in _DIGITS:
         _read_number(source, src_len, pos)
         raise _make_err(
-            source, pos, "Expected identifier, got TokenType.NUMBER", "expected-identifier"
+            source,
+            pos,
+            "Expected identifier, got TokenType.NUMBER",
+            "expected-identifier",
         )
     if ch in "+-":
         if pos + 1 < src_len:
@@ -824,9 +812,11 @@ def _discard_entry(source: str, src_len: int, pos: int) -> tuple[int, int, bool]
         _, pos = _read_value(source, src_len, pos)
         return pos, pos, False
 
-    if ch == '"' or (
-        ch == "#" and pos + 1 < src_len and source[pos + 1] in '"#'
-    ) or (ch and ch not in _NON_IDENT_SET and ch not in _DIGITS):
+    if (
+        ch == '"'
+        or (ch == "#" and pos + 1 < src_len and source[pos + 1] in '"#')
+        or (ch and ch not in _NON_IDENT_SET and ch not in _DIGITS)
+    ):
         if ch in "+-" and pos + 1 < src_len and source[pos + 1] in _DIGITS:
             _, pos = _read_number(source, src_len, pos)
             return pos, pos, False
@@ -875,9 +865,7 @@ def _discard_node(source: str, src_len: int, pos: int) -> tuple[int, int, bool]:
             break
         if source[pos] == "/" and pos + 1 < src_len and source[pos + 1] == "-":
             pos += 2
-            pos, pending_escline, _, _ = _skip_separators(
-                source, src_len, pos, False
-            )
+            pos, pending_escline, _, _ = _skip_separators(source, src_len, pos, False)
             if pos < src_len and source[pos] == "{":
                 pos, last_tok_end = _discard_children_block(source, src_len, pos)
                 pending_escline = False
@@ -896,9 +884,7 @@ def _discard_node(source: str, src_len: int, pos: int) -> tuple[int, int, bool]:
             break
         if source[pos] == "/" and pos + 1 < src_len and source[pos + 1] == "-":
             pos += 2
-            pos, pending_escline, _, _ = _skip_separators(
-                source, src_len, pos, False
-            )
+            pos, pending_escline, _, _ = _skip_separators(source, src_len, pos, False)
             if pos < src_len and source[pos] == "{":
                 pos, last_tok_end = _discard_children_block(source, src_len, pos)
                 pos, pending_escline, _, sep_end = _skip_separators(
@@ -945,9 +931,7 @@ def _discard_node(source: str, src_len: int, pos: int) -> tuple[int, int, bool]:
                 pos, pending_escline, _, _ = _skip_separators(
                     source, src_len, pos, False
                 )
-                pos, last_tok_end, pending_escline = _discard_node(
-                    source, src_len, pos
-                )
+                pos, last_tok_end, pending_escline = _discard_node(source, src_len, pos)
                 pos, pending_escline, _, _ = _skip_separators(
                     source, src_len, pos, pending_escline
                 )
@@ -1065,7 +1049,11 @@ def parse_fast(source: str) -> KdlDocument:
                 if sm is not None:
                     pos = sm.end()
                 if pos < src_len and (source[pos] == "/" or source[pos] == "\\"):
-                    if not (source[pos] == "/" and pos + 1 < src_len and source[pos + 1] == "-"):
+                    if not (
+                        source[pos] == "/"
+                        and pos + 1 < src_len
+                        and source[pos + 1] == "-"
+                    ):
                         pos, pending_escline, _, _ = _skip_separators(
                             source, src_len, pos, False
                         )
@@ -1163,7 +1151,10 @@ def parse_fast(source: str) -> KdlDocument:
             if (
                 name not in reserved
                 and (node_type_raw is None or node_type_raw not in reserved_types)
-                and (hli == 2 or (hm[3] not in reserved and (hli != 8 or hm[8] not in reserved)))
+                and (
+                    hli == 2
+                    or (hm[3] not in reserved and (hli != 8 or hm[8] not in reserved))
+                )
             ):
                 node_start = pos
                 pos = hm.end()
@@ -1181,7 +1172,15 @@ def parse_fast(source: str) -> KdlDocument:
                     pending_escline = False
                     if pos < src_len:
                         ch = source[pos]
-                        if ch in ws_set or ch == "\\" or (ch == "/" and pos + 1 < src_len and source[pos + 1] in "/*"):
+                        if (
+                            ch in ws_set
+                            or ch == "\\"
+                            or (
+                                ch == "/"
+                                and pos + 1 < src_len
+                                and source[pos + 1] in "/*"
+                            )
+                        ):
                             pos, pending_escline = _skip_inline_ws(
                                 source, src_len, pos, False
                             )
@@ -1189,8 +1188,8 @@ def parse_fast(source: str) -> KdlDocument:
                     else:
                         ch = ""
                 else:
-                    node_type_raw, node_start, pos, pending_escline = _read_type_annotation(
-                        source, src_len, pos, capture_raw=True
+                    node_type_raw, node_start, pos, pending_escline = (
+                        _read_type_annotation(source, src_len, pos, capture_raw=True)
                     )
                     pos, pending_escline = _skip_inline_ws(
                         source, src_len, pos, pending_escline
@@ -1684,9 +1683,7 @@ def parse_fast(source: str) -> KdlDocument:
                         pending_escline = pe
                         continue
 
-                pos, pending_escline = _skip_inline_ws(
-                    source, src_len, after_eq, False
-                )
+                pos, pending_escline = _skip_inline_ws(source, src_len, after_eq, False)
                 if pos < src_len and source[pos] == "(":
                     val_type_raw, _, pos, pending_escline = _read_type_annotation(
                         source, src_len, pos, capture_raw=True
@@ -1738,13 +1735,21 @@ def parse_fast(source: str) -> KdlDocument:
                     pending_escline = False
                     if pos < src_len:
                         vc = source[pos]
-                        if vc in ws_set or vc == "\\" or (vc == "/" and pos + 1 < src_len and source[pos + 1] in "/*"):
+                        if (
+                            vc in ws_set
+                            or vc == "\\"
+                            or (
+                                vc == "/"
+                                and pos + 1 < src_len
+                                and source[pos + 1] in "/*"
+                            )
+                        ):
                             pos, pending_escline = _skip_inline_ws(
                                 source, src_len, pos, False
                             )
                 else:
-                    val_type_raw, type_start, pos, pending_escline = _read_type_annotation(
-                        source, src_len, pos, capture_raw=True
+                    val_type_raw, type_start, pos, pending_escline = (
+                        _read_type_annotation(source, src_len, pos, capture_raw=True)
                     )
                     pos, pending_escline = _skip_inline_ws(
                         source, src_len, pos, pending_escline
@@ -1908,7 +1913,11 @@ def parse_fast(source: str) -> KdlDocument:
                         pending_escline = False
                     pos = sm.end()
                 if pos < src_len and (source[pos] == "/" or source[pos] == "\\"):
-                    if not (source[pos] == "/" and pos + 1 < src_len and source[pos + 1] == "-"):
+                    if not (
+                        source[pos] == "/"
+                        and pos + 1 < src_len
+                        and source[pos + 1] == "-"
+                    ):
                         pos, pending_escline, _, _ = _skip_separators(
                             source, src_len, pos, pending_escline
                         )
@@ -1924,7 +1933,11 @@ def parse_fast(source: str) -> KdlDocument:
                     if sm is not None:
                         pos = sm.end()
                     if pos < src_len and (source[pos] == "/" or source[pos] == "\\"):
-                        if not (source[pos] == "/" and pos + 1 < src_len and source[pos + 1] == "-"):
+                        if not (
+                            source[pos] == "/"
+                            and pos + 1 < src_len
+                            and source[pos + 1] == "-"
+                        ):
                             pos, pending_escline, _, _ = _skip_separators(
                                 source, src_len, pos, False
                             )

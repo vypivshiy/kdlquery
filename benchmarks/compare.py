@@ -257,7 +257,9 @@ def run_parse_table(
         try:
             median_s = measure(call_fn, warmup=warmup, runs=runs)
         except RecursionError:
-            print(f"{t.label:<26} {t.kind:<14} {'RecursionErr':>12} {'—':>12} {'—':>12}")
+            print(
+                f"{t.label:<26} {t.kind:<14} {'RecursionErr':>12} {'—':>12} {'—':>12}"
+            )
             continue
 
         if baseline_s is None:
@@ -290,7 +292,10 @@ def run_cold_benchmarks(trials: int = 5) -> None:
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
-        for label, target_bytes in [("small (~5 KB)", 5_000), ("medium (~100 KB)", 100_000)]:
+        for label, target_bytes in [
+            ("small (~5 KB)", 5_000),
+            ("medium (~100 KB)", 100_000),
+        ]:
             fp = tmp / f"bench_{target_bytes}.kdl"
             fp.write_text(generate_kdl2(target_bytes), encoding="utf-8")
             print(f"\nWorkload: {label}")
@@ -365,10 +370,28 @@ def main() -> None:
         ("ASCII large (~500 KB)", generate_kdl2(500_000), 2, 5, False),
         ("Unicode-heavy (~100 KB)", generate_unicode_kdl2(100_000), 3, 15, False),
         ("Flat wide list (~100 KB)", generate_flat_kdl2(100_000), 3, 15, False),
-        ("Multiline + raw strings (~100 KB)", generate_multiline_raw_kdl2(100_000), 3, 15, False),
-        ("Slashdash + block comments (~100 KB)", generate_slashdash_kdl2(100_000), 3, 15, False),
+        (
+            "Multiline + raw strings (~100 KB)",
+            generate_multiline_raw_kdl2(100_000),
+            3,
+            15,
+            False,
+        ),
+        (
+            "Slashdash + block comments (~100 KB)",
+            generate_slashdash_kdl2(100_000),
+            3,
+            15,
+            False,
+        ),
         ("Deeply nested (depth=400)", generate_deep_nested_kdl2(400), 3, 25, False),
-        ("Fail syntax (error at end of ~100 KB)", generate_fail_end_kdl2(100_000), 2, 10, True),
+        (
+            "Fail syntax (error at end of ~100 KB)",
+            generate_fail_end_kdl2(100_000),
+            2,
+            10,
+            True,
+        ),
     ]
     for title, src, warmup, runs, expect_err in workloads:
         run_parse_table(
