@@ -416,7 +416,7 @@ for entry in cst.nodes[0].entries:
         print("prop:", entry.key.value, entry.value.value, entry.span)
 ```
 
-Low-level CST data types (`CSTDocument`, `CSTNode`, `CSTArgEntry`, `CSTPropEntry`, etc.) live in `kdlquery.types`, while lexer and tree-builder internals live in `kdlquery.parser` and `kdlquery.builder`.
+Low-level CST data types (`CSTDocument`, `CSTNode`, `CSTArgEntry`, `CSTPropEntry`, etc.) live in `kdlquery.types`, while `KDL2CSTParser` lives in `kdlquery.parser`.
 
 ---
 
