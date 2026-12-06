@@ -1451,6 +1451,15 @@ class TestSelectorErrorsAndDetachedContext:
             "server[=1]",
             "server:nth-child()",
             "server:nth-child(2n+",
+            "server[port=1.2.3]",
+            "server[port=+abc]",
+            "server[port=]",
+            "server host)",
+            "server:nth-child(+-1)",
+            "server:nth-child(+-n)",
+            "server:nth-child(n+-1)",
+            "server:nth-child(n - -1)",
+            "server:nth-child(n -1.5)",
         ],
     )
     def test_malformed_selectors_raise(
@@ -1459,8 +1468,20 @@ class TestSelectorErrorsAndDetachedContext:
         with pytest.raises(SelectorError):
             doc.select(bad_selector)
 
-    def test_unknown_pseudo_matches_nothing(self, doc: KdlDocument) -> None:
+    def test_unknown_pseudo_and_nth_and_ident_value_edge_cases(
+        self, doc: KdlDocument
+    ) -> None:
         assert doc.select("server:unknown-pseudo") == []
+        assert doc.select("server[0=primary]") == doc.select('server[0="primary"]')
+        assert doc.select("route:nth-child(+2n+1)") == doc.select("route:nth-child(odd)")
+        assert doc.select("route:nth-child(n)") == doc.select("route")
+        assert doc.select("route:nth-child(n-1)") == doc.select("route")
+        assert doc.select("route:nth-child(n -1)") == doc.select("route")
+        assert doc.select("server:has(server + host)") == []
+        assert doc.select("server:has(server ~ host)") == []
+
+        synthetic = KdlNode.create("x", type_annotation=r'("\a")')
+        assert synthetic.matches("(a)x") is True
 
     def test_detached_node_matches_positional_and_filter_selectors(self) -> None:
         detached = KdlNode.create(

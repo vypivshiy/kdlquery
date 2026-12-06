@@ -419,3 +419,14 @@ class TestDocumentEqualityAndSubtreeMutation:
         assert root.document is None
         assert child.document is None
         assert grandchild.document is None
+
+    def test_empty_doc_span_and_foreign_node_index_of(self) -> None:
+        empty = KdlDocument(nodes=[])
+        assert empty.span.start.offset == 0
+        assert empty.span.end.offset == 0
+
+        doc = parse("a { b; }")
+        orphan = KdlNode.create("orphan")
+        assert doc.index_of(orphan) == -1
+        orphan.parent = doc.nodes[0]
+        assert doc.index_of(orphan) == -1

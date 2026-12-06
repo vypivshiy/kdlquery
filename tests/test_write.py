@@ -630,3 +630,17 @@ class TestSerializerEdgeCasesAndRoundTrip:
             doc = parse(file.read_text(encoding="utf-8-sig"))
             reparsed = parse(doc.to_kdl())
             assert _struct(reparsed.nodes) == _struct(doc.nodes), file.name
+
+    def test_keyword_values_in_args_props_and_node_to_kdl_with_indent(self) -> None:
+        node = KdlNode.create(
+            "cfg",
+            args=[KdlValue.keyword("#custom-arg")],
+            properties={"k": KdlValue.keyword("#custom-prop")},
+            children=[KdlNode.create("child", args=[1])],
+        )
+        out = KdlDocument(nodes=[node]).to_kdl()
+        assert "#custom-arg" in out
+        assert "k=#custom-prop" in out
+        indented = node.to_kdl(indent=2, indent_str="  ")
+        assert indented.startswith("cfg #custom-arg k=#custom-prop {\n")
+        assert "      child 1\n" in indented

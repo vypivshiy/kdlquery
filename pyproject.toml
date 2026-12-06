@@ -43,3 +43,12 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.15.14",
 ]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "^\\s*\\.\\.\\.\\s*$",
+    "@overload",
+    "raise NotImplementedError",
+]

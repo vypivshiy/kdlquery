@@ -381,3 +381,36 @@ class TestWalkerStrictAndErrorRecovery:
 
         with pytest.raises(RuntimeError, match="boom"):
             parse_into("ok 1\nbad 2\n", FailingReader(), strict=False)
+
+    def test_value_node_and_context_edge_cases(self) -> None:
+        from dataclasses import FrozenInstanceError
+        from kdlquery.types import Position, Span
+
+        v = KdlValue.create(123, type_annotation="(u8)")
+        assert v.span.start.offset == 0
+        assert hash(v) == hash(KdlValue.create(123, type_annotation="(u8)"))
+        assert (v == 123) is False
+        with pytest.raises(FrozenInstanceError):
+            del v.value  # type: ignore[misc]
+
+        n = KdlNode.create("leaf")
+        assert n.span.start.offset == 0
+        custom_span = Span(Position(1, 1, 0), Position(1, 5, 4))
+        n.span = custom_span
+        assert n.span == custom_span
+        assert (n == "leaf") is False
+
+        pushed_paths: list[str] = []
+
+        class PushPopReader(DictReader):
+            def on_node(self, node: KdlNode, ctx: WalkContext[Node]) -> Node:
+                ctx.push("extra")
+                ctx.warning("w")
+                pushed_paths.append(ctx._collector.diagnostics[-1].path)
+                ctx.pop()
+                assert ctx.walk_children() == []
+                return super().on_node(node, ctx)
+
+        _, diags = parse_into("leaf 1\n", PushPopReader())
+        assert pushed_paths == ["leaf/extra"]
+        assert len(diags) == 1
