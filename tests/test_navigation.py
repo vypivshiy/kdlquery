@@ -378,3 +378,44 @@ class TestDocumentBackwardCompat:
     def test_siblings_of_agrees_with_node_siblings(self, doc: KdlDocument) -> None:
         for node in doc.iter_nodes():
             assert doc.siblings_of(node) == node.siblings()
+
+
+class TestDocumentEqualityAndSubtreeMutation:
+    def test_document_equality_and_repr(self) -> None:
+        d1 = parse("a 1\nb 2\n")
+        d2 = parse("a 1\nb 2\n")
+        d3 = parse("a 1\nb 3\n")
+        assert d1 == d2
+        assert d1 != d3
+        assert (d1 == "not a document") is False
+        assert "KdlDocument(" in repr(d1)
+
+    def test_document_span_setter(self) -> None:
+        from kdlquery.types import Position, Span
+
+        doc = parse("a 1")
+        custom = Span(Position(1, 1, 0), Position(1, 4, 3))
+        doc.span = custom
+        assert doc.span == custom
+
+    def test_add_insert_remove_node_propagates_document_to_descendants(self) -> None:
+        doc = KdlDocument(nodes=[])
+        grandchild = KdlNode.create("gc")
+        child = KdlNode.create("c", children=[grandchild])
+        root = KdlNode.create("r", children=[child])
+
+        doc.add_node(root)
+        assert root.document is doc
+        assert child.document is doc
+        assert grandchild.document is doc
+
+        grandchild2 = KdlNode.create("gc2")
+        root2 = KdlNode.create("r2", children=[grandchild2])
+        doc.insert_node(0, root2)
+        assert root2.document is doc
+        assert grandchild2.document is doc
+
+        doc.remove_node(1)
+        assert root.document is None
+        assert child.document is None
+        assert grandchild.document is None

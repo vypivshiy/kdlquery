@@ -1427,3 +1427,54 @@ class TestNthChildExtended:
     def test_invalid_nth_child_raises(self, doc: KdlDocument, pattern: str) -> None:
         with pytest.raises(SelectorError):
             doc.select(pattern)
+
+
+class TestSelectorErrorsAndDetachedContext:
+    @pytest.mark.parametrize(
+        "bad_selector",
+        [
+            "",
+            "   ",
+            "server >",
+            "server > > host",
+            "server +",
+            "server ~",
+            "server,",
+            ", server",
+            "server:not()",
+            "server:is()",
+            "server:has()",
+            "server:not(host",
+            "server[tls",
+            "server[tls^true]",
+            "server[tls$true]",
+            "server[=1]",
+            "server:nth-child()",
+            "server:nth-child(2n+",
+        ],
+    )
+    def test_malformed_selectors_raise(
+        self, doc: KdlDocument, bad_selector: str
+    ) -> None:
+        with pytest.raises(SelectorError):
+            doc.select(bad_selector)
+
+    def test_unknown_pseudo_matches_nothing(self, doc: KdlDocument) -> None:
+        assert doc.select("server:unknown-pseudo") == []
+
+    def test_detached_node_matches_positional_and_filter_selectors(self) -> None:
+        detached = KdlNode.create(
+            "item",
+            type_annotation="(cfg)",
+            args=["v1"],
+            properties={"enabled": True},
+        )
+        assert detached.document is None
+        assert detached.matches("item") is True
+        assert detached.matches("(cfg)item[enabled=#true][0='v1']") is True
+        assert detached.matches(":root") is True
+        assert detached.matches(":first-child") is True
+        assert detached.matches(":last-child") is True
+        assert detached.matches(":only-child") is True
+        assert detached.matches(":empty") is True
+        assert detached.matches("other") is False

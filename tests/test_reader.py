@@ -344,3 +344,40 @@ meta version="1.0"
             assert nodes[0]["name"] == "a"
             assert nodes[1]["name"] == "b"
             assert diags == []
+
+
+class TestWalkerStrictAndErrorRecovery:
+    def test_strict_mode_recovers_via_error_node_and_preserves_path_stack(self) -> None:
+        from kdlquery import Walker
+
+        class FailingReader(DictReader):
+            def on_node(self, node: KdlNode, ctx: WalkContext[Node]) -> Node:
+                ctx.warning(f"seen {node.name}")
+                if node.name == "bad":
+                    raise RuntimeError("boom")
+                return super().on_node(node, ctx)
+
+        walker = Walker(FailingReader(), strict=True)
+        assert walker.strict is True
+
+        nodes, diags = walker.walk_document("ok 1\n(err)bad 2\nafter 3\n")
+        assert len(nodes) == 3
+        assert nodes[0]["name"] == "ok"
+        assert nodes[1] == {
+            "name": "bad",
+            "args": (),
+            "props": {},
+            "children": [],
+        }
+        assert nodes[2]["name"] == "after"
+        assert [d.path for d in diags] == ["ok", "bad", "after"]
+
+    def test_non_strict_mode_propagates_exception(self) -> None:
+        class FailingReader(DictReader):
+            def on_node(self, node: KdlNode, ctx: WalkContext[Node]) -> Node:
+                if node.name == "bad":
+                    raise RuntimeError("boom")
+                return super().on_node(node, ctx)
+
+        with pytest.raises(RuntimeError, match="boom"):
+            parse_into("ok 1\nbad 2\n", FailingReader(), strict=False)

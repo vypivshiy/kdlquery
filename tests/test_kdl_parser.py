@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from kdlquery import KdlDocument, parse
 from kdlquery.types import (
     CSTArgEntry,
     CSTPropEntry,
@@ -21,17 +22,58 @@ _VALID_KDL_FILES = [f for f in _ALL_KDL_FILES if not f.name.endswith("_fail.kdl"
 _INVALID_KDL_FILES = [f for f in _ALL_KDL_FILES if f.name.endswith("_fail.kdl")]
 
 
+def _values_equal(a: object, b: object) -> bool:
+    if isinstance(a, float) and isinstance(b, float) and a != a and b != b:
+        return True
+    return type(a) is type(b) and a == b
+
+
+def _assert_docs_equal(direct: KdlDocument, from_cst: KdlDocument) -> None:
+    assert direct.span == from_cst.span
+    assert len(direct.nodes) == len(from_cst.nodes)
+    for n1, n2 in zip(direct.nodes, from_cst.nodes):
+        _assert_nodes_equal(n1, n2)
+
+
+def _assert_nodes_equal(n1: object, n2: object) -> None:
+    from kdlquery import KdlNode
+
+    assert isinstance(n1, KdlNode) and isinstance(n2, KdlNode)
+    assert n1.name == n2.name
+    assert n1.type_annotation == n2.type_annotation
+    assert n1.span == n2.span
+    assert len(n1.args) == len(n2.args)
+    for a1, a2 in zip(n1.args, n2.args):
+        assert a1.type_annotation == a2.type_annotation
+        assert a1.span == a2.span
+        assert _values_equal(a1.value, a2.value)
+    assert list(n1.properties.keys()) == list(n2.properties.keys())
+    for k in n1.properties:
+        p1, p2 = n1.properties[k], n2.properties[k]
+        assert p1.type_annotation == p2.type_annotation
+        assert p1.span == p2.span
+        assert _values_equal(p1.value, p2.value)
+    assert len(n1.children) == len(n2.children)
+    for c1, c2 in zip(n1.children, n2.children):
+        _assert_nodes_equal(c1, c2)
+
+
 @pytest.mark.parametrize("file", _VALID_KDL_FILES, ids=lambda p: p.name)
 def test_orig_kdl2_valid_cases(file: Path) -> None:
-    parser = KDL2CSTParser()
-    doc = parser.parse(file.read_text(encoding="utf-8-sig"))
-    assert doc.span.end.offset >= doc.span.start.offset
+    src = file.read_text(encoding="utf-8-sig")
+    cst_doc = KDL2CSTParser().parse(src)
+    assert cst_doc.span.end.offset >= cst_doc.span.start.offset
+    direct_doc = parse(src)
+    _assert_docs_equal(direct_doc, KdlDocument.from_cst(cst_doc))
 
 
 @pytest.mark.parametrize("file", _INVALID_KDL_FILES, ids=lambda p: p.name)
 def test_orig_kdl2_invalid_cases(file: Path) -> None:
+    src = file.read_text(encoding="utf-8-sig")
     with pytest.raises(KDLParseError):
-        KDL2CSTParser().parse(file.read_text(encoding="utf-8-sig"))
+        KDL2CSTParser().parse(src)
+    with pytest.raises(KDLParseError):
+        parse(src)
 
 
 def test_kdl_parser_keeps_spans_and_entries() -> None:
