@@ -10,20 +10,6 @@ Type annotations (such as `(u16)`, `(date-time)`, `(regex)`) are preserved verba
 
 Parser test cases are borrowed from the [official KDL test suite](https://github.com/kdl-org/kdl/tree/main/tests/test_cases).
 
-## Benchmarks
-
-Synthetic KDL 2.0 benchmark (nested blocks, type annotations, properties, positional arguments, comments; warm median on Python 3.12.9, Windows 11 AMD64):
-
-| Implementation | Kind | Parse ~5 KB | Parse ~100 KB | Parse ~500 KB | Serialize ~100 KB |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| **`kdlquery.parse`** | pure Python (KDL 2.0) | **0.54 ms** (`9.4 MB/s`) | **10.55 ms** (`9.1 MB/s`) | **52.18 ms** (`9.2 MB/s`) | **2.14 ms** (`44.9 MB/s`) |
-| **`kdlquery.parser.KDL2CSTParser`** | pure Python (CST + spans) | 0.95 ms (`5.4 MB/s`) | 17.72 ms (`5.4 MB/s`) | 97.69 ms (`4.9 MB/s`) | — |
-| [`kdl-py`](https://github.com/tabatkins/kdlpy) `1.5.1` (`version=2`) | pure Python (v2 + v1) | 0.72 ms (`7.0 MB/s`) | 13.66 ms (`7.0 MB/s`) | 71.02 ms (`6.7 MB/s`) | 2.34 ms (`40.9 MB/s`) |
-| [`ckdl`](https://github.com/tjol/ckdl) `1.0` | C11 extension (v2 + v1) | 0.25 ms (`20.7 MB/s`) | 4.75 ms (`20.2 MB/s`) | 24.91 ms (`19.2 MB/s`) | 2.47 ms (`38.8 MB/s`) |
-
->[!NOTE]
-> `parse()` wires `parent`/`document` back-references and lazy source spans; `KDL2CSTParser` eagerly builds spans for every raw entry. See [benchmarks/README.md](benchmarks/README.md) for full workloads (Unicode, multiline/raw strings, deep nesting, slashdash, fail syntax, cold start) or run `benchmarks/compare.py`.
-
 ## Requirements
 
 Python 3.10+, no external dependencies.
@@ -57,6 +43,20 @@ doc.nodes[0].add_child(KdlNode.create("workers", args=[4]))
 # 3. Serialize back to KDL 2.0 text
 print(doc.to_kdl())
 ```
+
+## Benchmarks
+
+Synthetic KDL 2.0 benchmark (nested blocks, type annotations, properties, positional arguments, comments; warm median on Python 3.12.9, Windows 11 AMD64):
+
+| Implementation | Kind | Parse ~5 KB | Parse ~100 KB | Parse ~500 KB | Serialize ~100 KB |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| **`kdlquery.parse`** | pure Python (KDL 2.0) | **0.54 ms** (`9.4 MB/s`) | **10.55 ms** (`9.1 MB/s`) | **52.18 ms** (`9.2 MB/s`) | **2.14 ms** (`44.9 MB/s`) |
+| **`kdlquery.parser.KDL2CSTParser`** | pure Python (CST + spans) | 0.95 ms (`5.4 MB/s`) | 17.72 ms (`5.4 MB/s`) | 97.69 ms (`4.9 MB/s`) | — |
+| [`kdl-py`](https://github.com/tabatkins/kdlpy) `1.5.1` (`version=2`) | pure Python (v2 + v1) | 0.72 ms (`7.0 MB/s`) | 13.66 ms (`7.0 MB/s`) | 71.02 ms (`6.7 MB/s`) | 2.34 ms (`40.9 MB/s`) |
+| [`ckdl`](https://github.com/tjol/ckdl) `1.0` | C11 extension (v2 + v1) | 0.25 ms (`20.7 MB/s`) | 4.75 ms (`20.2 MB/s`) | 24.91 ms (`19.2 MB/s`) | 2.47 ms (`38.8 MB/s`) |
+
+>[!NOTE]
+> `parse()` wires `parent`/`document` back-references and lazy source spans; `KDL2CSTParser` eagerly builds spans for every raw entry. See [benchmarks/README.md](benchmarks/README.md) for full workloads (Unicode, multiline/raw strings, deep nesting, slashdash, fail syntax, cold start) or run `benchmarks/compare.py`.
 
 ## Choosing the right API
 
