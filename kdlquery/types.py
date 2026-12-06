@@ -4,6 +4,10 @@ from enum import Enum
 from typing import Any, NamedTuple
 
 
+class SelectorError(ValueError):
+    """Raised on invalid CSS3-like selector syntax."""
+
+
 class KDLParseError(ValueError):
     def __init__(self, msg: str, line: int, col: int, *, code: str = ""):
         self.msg = msg
@@ -182,6 +186,7 @@ __all__ = [
     "KDLParseError",
     "PARSE_ERROR_CODES",
     "Position",
+    "SelectorError",
     "Span",
     "Token",
     "TokenType",

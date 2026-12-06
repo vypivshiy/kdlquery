@@ -979,7 +979,9 @@ class KDLLexer:
 
 class KDL2CSTParser:
     def parse(self, source: str) -> CSTDocument:
-        return _parse_cst_fast(source)
+        from ._fast_cst_parser import parse_cst_fast
+
+        return parse_cst_fast(source)
 
 
 def parse(source: str) -> KdlDocument:
@@ -1717,7 +1719,6 @@ class _Parser(Generic[T]):
         return self._error_tok(self._peek(), message, code=code)
 
 
-from ._fast_cst_parser import parse_cst_fast as _parse_cst_fast  # noqa: E402
 from ._fast_parser import parse_fast as _parse_fast  # noqa: E402
 
 __all__ = [

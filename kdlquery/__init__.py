@@ -19,8 +19,7 @@ from .reader import (
     Walker,
     parse_into,
 )
-from .selector import SelectorError
-from .types import KDLParseError, PARSE_ERROR_CODES, Position, Span
+from .types import KDLParseError, PARSE_ERROR_CODES, Position, SelectorError, Span
 
 # Public high-level API surface
 __all__ = [

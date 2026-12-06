@@ -7,15 +7,7 @@ from enum import Enum
 from typing import Any, Iterator, NamedTuple, Protocol
 
 from .reader import KdlNode
-
-
-# ---------------------------------------------------------------------------
-# Error
-# ---------------------------------------------------------------------------
-
-
-class SelectorError(ValueError):
-    pass
+from .types import SelectorError
 
 
 # ---------------------------------------------------------------------------
