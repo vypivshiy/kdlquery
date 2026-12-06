@@ -27,7 +27,7 @@ import math
 import re
 from typing import TYPE_CHECKING
 
-from ._syntax import _RESERVED_BARE_IDS
+from ._syntax import _RESERVED_BARE_IDS, _UNICODE_SPACES
 from .reader import KdlValue, _Keyword
 
 if TYPE_CHECKING:
@@ -106,24 +106,32 @@ def _escape_quoted(s: str) -> str:
 def _serialize_multiline(s: str, depth: int, indent_str: str) -> str:
     """Build a KDL multi-line string for ``s``.
 
-    Uses triple double-quote delimiters. Each non-empty line is prefixed
-    with ``indent_str * (depth + 1)``; empty lines remain empty. The
-    closing triple quote is placed on its own line at
-    ``indent_str * depth``.
+    Uses triple double-quote delimiters. Each non-empty line and the
+    closing triple quote share the exact same ``indent_str * (depth + 1)``
+    prefix so KDL 2.0 dedenting round-trips losslessly; empty lines remain
+    empty. Whitespace-only lines escape their first character so KDL 2.0
+    does not collapse them to empty lines.
     """
     inner = indent_str * (depth + 1)
-    closer = indent_str * depth
     lines = s.split("\n")
     body_lines: list[str] = []
     for line in lines:
         if not line:
             body_lines.append("")
-        elif _NEEDS_ESCAPE_RE.search(line) is None:
-            body_lines.append(inner + line)
         else:
-            body_lines.append(inner + _NEEDS_ESCAPE_RE.sub(_replace_escape_match, line))
+            escaped = (
+                line
+                if _NEEDS_ESCAPE_RE.search(line) is None
+                else _NEEDS_ESCAPE_RE.sub(_replace_escape_match, line)
+            )
+            if all(ch in _UNICODE_SPACES for ch in escaped):
+                first = escaped[0]
+                escaped = (
+                    r"\s" if first == " " else f"\\u{{{ord(first):X}}}"
+                ) + escaped[1:]
+            body_lines.append(inner + escaped)
     body = "\n".join(body_lines)
-    return f'"""\n{body}\n{closer}"""'
+    return f'"""\n{body}\n{inner}"""'
 
 
 def _serialize_string_body(s: str, depth: int, indent_str: str) -> str:

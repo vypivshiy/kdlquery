@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
-from kdlquery import KdlNode, KdlValue, parse
+from kdlquery import KdlDocument, KdlNode, KdlValue, parse
 
 
 # ---------------------------------------------------------------------------
@@ -241,8 +243,8 @@ class TestDocumentMutation:
         ("", '""'),
         (" ", '" "'),
         ("\t", '"\\t"'),
-        ("\n", '"""\n\n\n"""'),
-        ("a\nb", '"""\n    a\n    b\n"""'),
+        ("\n", '"""\n\n\n    """'),
+        ("a\nb", '"""\n    a\n    b\n    """'),
     ],
 )
 def test_value_to_kdl(value: object, expected: str) -> None:
@@ -505,12 +507,126 @@ class TestSerializerRegexFastPaths:
 
         # Multiline clean and escaped lines
         ml_clean = _serialize_multiline("line 1\n\nline 2", depth=0, indent_str="    ")
-        assert ml_clean == '"""\n    line 1\n\n    line 2\n"""'
+        assert ml_clean == '"""\n    line 1\n\n    line 2\n    """'
 
         ml_esc = _serialize_multiline(
             'quote " and \x07 and \ufeff', depth=1, indent_str="  "
         )
-        assert ml_esc == '"""\n    quote \\" and \\u{7} and \\u{FEFF}\n  """'
+        assert ml_esc == '"""\n    quote \\" and \\u{7} and \\u{FEFF}\n    """'
 
         with pytest.raises(ValueError, match="surrogate"):
             _serialize_multiline("line1\n\udfff", depth=0, indent_str="    ")
+
+
+class TestSerializerEdgeCasesAndRoundTrip:
+    def test_deep_nesting_beyond_indent_cache_round_trips(self) -> None:
+        node = KdlNode.create("leaf", args=[42])
+        for depth in range(34, -1, -1):
+            node = KdlNode.create(f"n{depth}", children=[node])
+        doc = KdlDocument(nodes=[node])
+        out = doc.to_kdl()
+        reparsed = parse(out)
+        cur = reparsed.nodes[0]
+        for depth in range(35):
+            assert cur.name == f"n{depth}"
+            cur = cur.children[0]
+        assert cur.name == "leaf"
+        assert cur.get_arg(0) == 42
+
+    def test_multiline_names_args_and_properties_round_trip(self) -> None:
+        node = KdlNode.create(
+            "line1\nline2",
+            args=["arg1\narg2"],
+            properties={"msg": "prop1\nprop2"},
+        )
+        out = KdlDocument(nodes=[node]).to_kdl()
+        reparsed = parse(out).nodes[0]
+        assert reparsed.name == "line1\nline2"
+        assert reparsed.get_arg(0) == "arg1\narg2"
+        assert reparsed.get_prop("msg") == "prop1\nprop2"
+
+    def test_null_special_floats_and_typed_bools_in_args_and_props(self) -> None:
+        node = KdlNode.create(
+            "vals",
+            args=[
+                KdlValue.create(None),
+                KdlValue.create(None, type_annotation="(opt)"),
+                KdlValue.create(True, type_annotation="(flag)"),
+                KdlValue.create(False, type_annotation="(flag)"),
+                KdlValue.create(1.5, type_annotation="(f64)"),
+                KdlValue.create(float("inf"), type_annotation="(f64)"),
+                KdlValue.create(float("-inf")),
+                KdlValue.create(float("nan")),
+            ],
+            properties={
+                "nil": KdlValue.create(None),
+                "tnil": KdlValue.create(None, type_annotation="(opt)"),
+                "tbool": KdlValue.create(True, type_annotation="(flag)"),
+                "fbool": KdlValue.create(False, type_annotation="(flag)"),
+                "num": KdlValue.create(2.5, type_annotation="(f64)"),
+                "pos_inf": KdlValue.create(float("inf"), type_annotation="(f64)"),
+                "neg_inf": KdlValue.create(float("-inf")),
+                "nan_val": KdlValue.create(float("nan")),
+            },
+        )
+        out = KdlDocument(nodes=[node]).to_kdl()
+        reparsed = parse(out).nodes[0]
+        assert reparsed.get_arg(0) is None
+        assert reparsed.args[1].type_annotation == "(opt)"
+        assert reparsed.get_arg(2) is True
+        assert reparsed.args[2].type_annotation == "(flag)"
+        assert reparsed.get_arg(3) is False
+        assert reparsed.get_arg(4) == 1.5
+        assert reparsed.get_arg(5) == float("inf")
+        assert reparsed.get_arg(6) == float("-inf")
+        assert math.isnan(reparsed.get_arg(7))  # type: ignore[arg-type]
+
+        assert reparsed.get_prop("nil") is None
+        assert reparsed.properties["tnil"].type_annotation == "(opt)"
+        assert reparsed.get_prop("tbool") is True
+        assert reparsed.properties["tbool"].type_annotation == "(flag)"
+        assert reparsed.get_prop("fbool") is False
+        assert reparsed.get_prop("num") == 2.5
+        assert reparsed.get_prop("pos_inf") == float("inf")
+        assert reparsed.get_prop("neg_inf") == float("-inf")
+        assert math.isnan(reparsed.get_prop("nan_val"))  # type: ignore[arg-type]
+
+    def test_official_valid_corpus_round_trip(self) -> None:
+        from pathlib import Path
+
+        corpus_dir = Path(__file__).parent / "kdl_test_cases/input"
+        valid_files = [
+            f for f in corpus_dir.glob("*.kdl") if not f.name.endswith("_fail.kdl")
+        ]
+        assert valid_files
+
+        def _struct(nodes: list[KdlNode]) -> list[object]:
+            out: list[object] = []
+            for n in nodes:
+                args = [
+                    (
+                        a.type_annotation,
+                        "NaN"
+                        if isinstance(a.value, float) and math.isnan(a.value)
+                        else a.value,
+                    )
+                    for a in n.args
+                ]
+                props = {
+                    k: (
+                        v.type_annotation,
+                        "NaN"
+                        if isinstance(v.value, float) and math.isnan(v.value)
+                        else v.value,
+                    )
+                    for k, v in n.properties.items()
+                }
+                out.append(
+                    (n.name, n.type_annotation, args, props, _struct(n.children))
+                )
+            return out
+
+        for file in valid_files:
+            doc = parse(file.read_text(encoding="utf-8-sig"))
+            reparsed = parse(doc.to_kdl())
+            assert _struct(reparsed.nodes) == _struct(doc.nodes), file.name
