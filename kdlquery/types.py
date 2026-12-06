@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from enum import Enum
 from typing import Any, NamedTuple
 
 
@@ -79,31 +78,6 @@ class Position(NamedTuple):
 class Span(NamedTuple):
     start: Position
     end: Position
-
-
-class TokenType(str, Enum):
-    IDENT = "IDENT"
-    STRING = "STRING"
-    NUMBER = "NUMBER"
-    BOOL = "BOOL"
-    NULL = "NULL"
-    KEYWORD_NUMBER = "KEYWORD_NUMBER"
-    LBRACE = "LBRACE"
-    RBRACE = "RBRACE"
-    LPAREN = "LPAREN"
-    RPAREN = "RPAREN"
-    EQUAL = "EQUAL"
-    SEMI = "SEMI"
-    NEWLINE = "NEWLINE"
-    SLASHDASH = "SLASHDASH"
-    EOF = "EOF"
-
-
-class Token(NamedTuple):
-    typ: TokenType
-    raw: str
-    value: Any
-    span: Span
 
 
 class CSTTypeAnnotation(NamedTuple):
@@ -188,6 +162,4 @@ __all__ = [
     "Position",
     "SelectorError",
     "Span",
-    "Token",
-    "TokenType",
 ]

@@ -6,7 +6,6 @@ import pytest
 
 import kdlquery
 from kdlquery import KdlDocument, KDL2CSTParser
-from kdlquery.parser import KDLLexer
 
 # Reusable synthetic template containing a rich, realistic mix of KDL 2.0 constructs:
 # - Type annotations on nodes, arguments, and properties
@@ -141,23 +140,6 @@ class TestParserPerformanceBenchmarks:
             f"time-per-byte ratio is {growth:.2f}x"
         )
         assert dt_1m < 6.0, f"1MB parsing exceeded time threshold: {dt_1m:.2f}s"
-
-    def test_raw_tokenization_throughput(self) -> None:
-        """Verify that KDLLexer.tokenize_raw() operates at high throughput (> 0.5 MB/s on dense tokens)."""
-        doc = _generate_synthetic_kdl(200_000)
-        doc_bytes = len(doc.encode("utf-8"))
-
-        t0 = time.perf_counter()
-        raw_tokens = KDLLexer(doc).tokenize_raw()
-        dt = time.perf_counter() - t0
-
-        assert len(raw_tokens) > 0
-        throughput = (doc_bytes / (1024 * 1024)) / dt
-
-        # High token-density document (avg 5 chars per token) in pure Python
-        assert throughput > 0.5, (
-            f"Raw tokenization throughput {throughput:.2f} MB/s is below expected 0.5 MB/s"
-        )
 
     def test_large_document_ast_topology_and_query_integrity(self) -> None:
         """Verify that documents parsed under stress maintain exact AST topology and selectors."""

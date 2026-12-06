@@ -45,7 +45,7 @@ __all__ = [
     "Position",
 ]
 
-# Low-level CST & builder symbols kept accessible at runtime for backward compatibility
+# Low-level CST symbols kept accessible at runtime for backward compatibility
 _LOWLEVEL_EXPORTS: dict[str, str] = {
     # kdlquery.types
     "CSTArgEntry": ".types",
@@ -56,15 +56,8 @@ _LOWLEVEL_EXPORTS: dict[str, str] = {
     "CSTPropEntry": ".types",
     "CSTTypeAnnotation": ".types",
     "CSTValue": ".types",
-    "Token": ".types",
-    "TokenType": ".types",
-    # kdlquery.builder
-    "AstBuilder": ".builder",
-    "CstBuilder": ".builder",
-    "TreeBuilder": ".builder",
     # kdlquery.parser
     "KDL2CSTParser": ".parser",
-    "KDLLexer": ".parser",
     "offset_to_position": ".parser",
 }
 
@@ -72,7 +65,7 @@ _LOWLEVEL_EXPORTS: dict[str, str] = {
 if not TYPE_CHECKING:
 
     def __getattr__(name: str) -> Any:
-        """Lazily resolve low-level CST and builder symbols for backward compatibility."""
+        """Lazily resolve low-level CST symbols for backward compatibility."""
         submodule_name = _LOWLEVEL_EXPORTS.get(name)
         if submodule_name is not None:
             module = importlib.import_module(submodule_name, __name__)

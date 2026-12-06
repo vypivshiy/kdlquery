@@ -10,8 +10,6 @@ from kdlquery.types import (
 )
 from kdlquery.parser import (
     KDL2CSTParser,
-    KDLLexer,
-    RawToken,
     _build_line_starts,
     _offset_to_position,
     offset_to_position,
@@ -424,26 +422,6 @@ class TestPhase1Optimizations:
         entries = doc.nodes[0].entries
         assert [e.value.raw for e in entries] == ["123", '"hello"', "#true", "#null"]
 
-    def test_source_retained_slice(self) -> None:
-        from kdlquery.parser import KDLLexer, _Parser
-
-        source = 'node (my-type)"val"'
-        tokens = KDLLexer(source).tokenize()
-        parser_with_source = _Parser(tokens, source=source)
-        doc = parser_with_source.parse_document()
-        entry = doc.nodes[0].entries[0]
-        assert isinstance(entry.value, CSTValue)
-        assert entry.value.type_annotation is not None
-        assert entry.value.type_annotation.raw == "(my-type)"
-
-        # Fallback when source is None
-        parser_no_source = _Parser(tokens)
-        doc_no_source = parser_no_source.parse_document()
-        entry_no_src = doc_no_source.nodes[0].entries[0]
-        assert isinstance(entry_no_src.value, CSTValue)
-        assert entry_no_src.value.type_annotation is not None
-        assert entry_no_src.value.type_annotation.raw == "(my-type)"
-
     def test_radix_and_number_matching(self) -> None:
         doc = KDL2CSTParser().parse("node 0x1F 0o77 0b101 42 3.14 -10")
         values = [e.value.value for e in doc.nodes[0].entries]
@@ -490,10 +468,6 @@ def test_offset_to_position_mapping() -> None:
     assert pos_line4.line == 4
     assert pos_line4.column == 1
 
-    # KDLLexer helper method
-    lexer = KDLLexer(source)
-    assert lexer.offset_to_position(11) == pos_line2_sub
-
 
 def test_bulk_codepoint_validation_bom() -> None:
     # BOM at offset 0 is allowed
@@ -529,72 +503,6 @@ def test_bulk_codepoint_validation_disallowed() -> None:
     assert exc.value.code == "direction-control-codepoint"
     assert exc.value.line == 2
     assert exc.value.col == 3
-
-
-def test_two_tier_lexer_architecture() -> None:
-    from kdlquery.types import Token, TokenType
-
-    source = 'node key="value" 123 #true {\n    /-child;\n}\n'
-    lexer = KDLLexer(source)
-
-    # 1. Fast internal raw-offset tuple stream
-    raw_tokens = lexer.tokenize_raw()
-    assert len(raw_tokens) > 0
-    assert all(isinstance(t, RawToken) for t in raw_tokens)
-    assert all(isinstance(t, tuple) for t in raw_tokens)
-
-    # Verify tuple unpacking
-    first = raw_tokens[0]
-    typ, raw, val, start, end = first
-    assert typ == TokenType.IDENT
-    assert raw == "node"
-    assert val == "node"
-    assert start == 0
-    assert end == 4
-
-    # 2. Public backward-compatible Token stream
-    tokens = lexer.tokenize()
-    assert len(tokens) == len(raw_tokens)
-    assert all(isinstance(t, Token) for t in tokens)
-
-    # Spans match line_starts calculation
-    assert tokens[0].typ == TokenType.IDENT
-    assert tokens[0].span.start.line == 1
-    assert tokens[0].span.start.column == 1
-    assert tokens[0].span.end.offset == 4
-
-
-def test_master_regex_high_frequency_tokens() -> None:
-    from kdlquery.types import TokenType
-
-    source = 'node (my-type)foo key="str" 0x1A 0o77 0b101 42 3.14 -10 #false #null /- bar; \n'
-    lexer = KDLLexer(source)
-    raw_tokens = lexer.tokenize_raw()
-
-    token_types = [t.typ for t in raw_tokens]
-    assert token_types == [
-        TokenType.IDENT,  # node
-        TokenType.LPAREN,  # (
-        TokenType.IDENT,  # my-type
-        TokenType.RPAREN,  # )
-        TokenType.IDENT,  # foo
-        TokenType.IDENT,  # key
-        TokenType.EQUAL,  # =
-        TokenType.STRING,  # "str"
-        TokenType.NUMBER,  # 0x1A
-        TokenType.NUMBER,  # 0o77
-        TokenType.NUMBER,  # 0b101
-        TokenType.NUMBER,  # 42
-        TokenType.NUMBER,  # 3.14
-        TokenType.NUMBER,  # -10
-        TokenType.BOOL,  # #false
-        TokenType.NULL,  # #null
-        TokenType.SLASHDASH,  # /-
-        TokenType.IDENT,  # bar
-        TokenType.SEMI,  # ;
-        TokenType.NEWLINE,  # \n
-        TokenType.EOF,
-    ]
 
 
 def test_multihash_raw_and_multiline_strings() -> None:
@@ -663,3 +571,262 @@ def test_vectorized_escape_decoding() -> None:
         _decode_escape_body(r"\u{123")
     with pytest.raises(ValueError, match="Invalid escape sequence"):
         _decode_escape_body(r"\x")
+
+
+def _assert_ast_trees_equal(actual: object, expected: object) -> None:
+    import math
+    from kdlquery import KdlNode
+
+    assert isinstance(actual, KdlNode)
+    assert isinstance(expected, KdlNode)
+    assert actual.name == expected.name
+    assert actual.type_annotation == expected.type_annotation
+    assert actual.span == expected.span
+
+    # Args
+    assert len(actual.args) == len(expected.args)
+    for a_act, a_exp in zip(actual.args, expected.args):
+        if isinstance(a_act.value, float) and math.isnan(a_act.value):
+            assert isinstance(a_exp.value, float) and math.isnan(a_exp.value)
+        else:
+            assert a_act.value == a_exp.value
+        assert a_act.type_annotation == a_exp.type_annotation
+        assert a_act.span == a_exp.span
+
+    # Properties
+    assert set(actual.properties.keys()) == set(expected.properties.keys())
+    for k in actual.properties:
+        p_act = actual.properties[k]
+        p_exp = expected.properties[k]
+        if isinstance(p_act.value, float) and math.isnan(p_act.value):
+            assert isinstance(p_exp.value, float) and math.isnan(p_exp.value)
+        else:
+            assert p_act.value == p_exp.value
+        assert p_act.type_annotation == p_exp.type_annotation
+        assert p_act.span == p_exp.span
+
+    # Children
+    assert len(actual.children) == len(expected.children)
+    for c_act, c_exp in zip(actual.children, expected.children):
+        assert c_act.parent is actual
+        assert c_exp.parent is expected
+        _assert_ast_trees_equal(c_act, c_exp)
+
+
+class TestDirectAstConstruction:
+    def test_direct_ast_construction(self) -> None:
+        from kdlquery import KdlDocument, parse
+
+        src = """\
+(service)database "postgres" port=5432 active=#true {
+    (cluster)node "db-1" primary=#true
+    (cluster)node "db-2" primary=#false
+}
+"""
+        doc = parse(src)
+        assert isinstance(doc, KdlDocument)
+        assert len(doc.nodes) == 1
+
+        db = doc.nodes[0]
+        assert db.name == "database"
+        assert db.type_annotation == "(service)"
+        assert len(db.args) == 1
+        assert db.args[0].value == "postgres"
+        assert db.properties["port"].value == 5432
+        assert db.properties["active"].value is True
+        assert db.parent is None
+        assert db.document is doc
+
+        assert len(db.children) == 2
+        child1, child2 = db.children
+        assert child1.name == "node"
+        assert child1.type_annotation == "(cluster)"
+        assert child1.args[0].value == "db-1"
+        assert child1.properties["primary"].value is True
+        assert child1.parent is db
+        assert child1.document is doc
+        assert child1.depth() == 1
+
+        assert child2.name == "node"
+        assert child2.args[0].value == "db-2"
+        assert child2.properties["primary"].value is False
+        assert child2.parent is db
+        assert child2.document is doc
+        assert child2.depth() == 1
+
+        assert doc.siblings_of(child1) == [child1, child2]
+
+    def test_slashdash_discarding(self) -> None:
+        from kdlquery import parse
+
+        src = """\
+/- discarded_node 1
+real_node 10 /- "dropped_arg" 20 /- dropped_prop="foo" kept_prop="bar" {
+    /- discarded_child
+    real_child 30
+}
+"""
+        doc = parse(src)
+        assert len(doc.nodes) == 1
+        node = doc.nodes[0]
+        assert node.name == "real_node"
+        assert [a.value for a in node.args] == [10, 20]
+        assert list(node.properties.keys()) == ["kept_prop"]
+        assert node.properties["kept_prop"].value == "bar"
+        assert len(node.children) == 1
+        assert node.children[0].name == "real_child"
+        assert node.children[0].args[0].value == 30
+        assert node.children[0].parent is node
+        assert node.children[0].document is doc
+
+    def test_empty_document(self) -> None:
+        from kdlquery import KdlDocument, parse
+
+        doc = parse("")
+        assert isinstance(doc, KdlDocument)
+        assert len(doc.nodes) == 0
+        assert doc.span.start.offset == 0
+        assert doc.span.end.offset == 0
+
+
+class TestCstStructureFidelity:
+    def test_cst_structure_fidelity(self) -> None:
+        from kdlquery.types import (
+            CSTDocument,
+            CSTIdentifier,
+            CSTNode,
+            CSTTypeAnnotation,
+        )
+
+        src = '(app)web-server "primary" port=(u16)8080 {\n    endpoint "/health"\n}'
+        cst = KDL2CSTParser().parse(src)
+
+        assert isinstance(cst, CSTDocument)
+        assert len(cst.nodes) == 1
+        node = cst.nodes[0]
+        assert isinstance(node, CSTNode)
+        assert node.has_children_block is True
+        assert node.children_block_span is not None
+
+        assert isinstance(node.name, CSTIdentifier)
+        assert node.name.value == "web-server"
+        assert node.name.raw == "web-server"
+
+        assert isinstance(node.type_annotation, CSTTypeAnnotation)
+        assert node.type_annotation.raw == "(app)"
+
+        assert len(node.entries) == 2
+        arg_entry = node.entries[0]
+        assert isinstance(arg_entry, CSTArgEntry)
+        assert isinstance(arg_entry.value, CSTValue)
+        assert arg_entry.value.value == "primary"
+        assert arg_entry.value.raw == '"primary"'
+
+        prop_entry = node.entries[1]
+        assert isinstance(prop_entry, CSTPropEntry)
+        assert isinstance(prop_entry.key, CSTIdentifier)
+        assert prop_entry.key.value == "port"
+        assert isinstance(prop_entry.value, CSTValue)
+        assert prop_entry.value.value == 8080
+        assert prop_entry.value.type_annotation is not None
+        assert prop_entry.value.type_annotation.raw == "(u16)"
+
+        assert len(node.children) == 1
+        child = node.children[0]
+        assert child.name.value == "endpoint"
+        assert child.has_children_block is False
+        assert child.children_block_span is None
+
+
+class TestDirectAstAndCstEquivalence:
+    def test_various_documents_equivalence(self) -> None:
+        from kdlquery import KdlDocument, parse
+
+        snippets = [
+            'node "arg" prop=123',
+            '(pub)item "str" (u8)42 key=(bool)#true',
+            "empty_node",
+            'parent {\n    child-a 1\n    child-b key="val" {\n        grandchild\n    }\n}',
+            "node 0x1F 0b101 #-inf #null #nan",
+            '/- discarded\nnode /- "arg" 123 /- prop="bad" good="yes" {\n    /- { sub }\n    child\n}',
+        ]
+        for src in snippets:
+            direct_doc = parse(src)
+            cst_doc = KDL2CSTParser().parse(src)
+            adapted_doc = KdlDocument.from_cst(cst_doc)
+
+            assert len(direct_doc.nodes) == len(adapted_doc.nodes)
+            assert direct_doc.span == adapted_doc.span
+
+            for n_dir, n_adp in zip(direct_doc.nodes, adapted_doc.nodes):
+                assert n_dir.parent is None
+                assert n_adp.parent is None
+                assert n_dir.document is direct_doc
+                assert n_adp.document is adapted_doc
+                _assert_ast_trees_equal(n_dir, n_adp)
+
+
+class TestPublicExportsAndLazySpans:
+    def test_exports(self) -> None:
+        import kdlquery
+        from kdlquery.types import CSTDocument
+
+        # Public API surface stays focused; low-level internals are omitted from __all__ and dir()
+        assert len(kdlquery.__all__) == 17
+        assert set(dir(kdlquery)) == set(kdlquery.__all__)
+        assert "KDL2CSTParser" not in kdlquery.__all__
+        assert "CSTDocument" not in kdlquery.__all__
+        assert "offset_to_position" not in kdlquery.__all__
+
+        # Low-level CST symbols remain lazily resolvable at runtime for backward compatibility
+        assert callable(kdlquery.offset_to_position)
+        assert kdlquery.KDL2CSTParser is KDL2CSTParser
+        assert kdlquery.CSTDocument is CSTDocument
+        with pytest.raises(AttributeError):
+            getattr(kdlquery, "_nonexistent_symbol_xyz")
+        with pytest.raises(AttributeError):
+            getattr(kdlquery, "KDLLexer")
+        with pytest.raises(AttributeError):
+            getattr(kdlquery, "TreeBuilder")
+
+    def test_slashdash_and_lazy_span_zero_position_lookups(self) -> None:
+        from unittest.mock import patch
+        from kdlquery import KdlDocument, parse
+        import kdlquery.parser as parser_mod
+
+        src = (
+            '/- (dropped)big_node (u8)1 (u8)2 dropped_key=(str)"x" {\n'
+            "    nested_dropped (i32)99 flag=#false\n"
+            "}\n"
+            '(service)server /- (u16)9999 (u16)8080 /- bad=(str)"no" host=(hostname)"localhost" {\n'
+            '    /- (dropped_route)route "/old" { handler "legacy" }\n'
+            '    (route)endpoint "/health" (str)ok\n'
+            "}\n"
+        )
+
+        with patch.object(
+            parser_mod,
+            "offset_to_position",
+            wraps=parser_mod.offset_to_position,
+        ) as mock_ast:
+            ast_doc = parse(src)
+            ast_pos_calls = mock_ast.call_count
+
+        with patch.object(
+            parser_mod,
+            "offset_to_position",
+            wraps=parser_mod.offset_to_position,
+        ) as mock_cst:
+            cst_doc = KDL2CSTParser().parse(src)
+            cst_pos_calls = mock_cst.call_count
+
+        # Both fast single-pass parsers avoid offset_to_position/bisect_right on valid input:
+        # parse() defers Span materialization lazily, and KDL2CSTParser tracks (line, col) incrementally.
+        assert ast_pos_calls == 0
+        assert cst_pos_calls == 0
+
+        # Exact lazy span equivalence between parse() and KDL2CSTParser()
+        adapted = KdlDocument.from_cst(cst_doc)
+        assert ast_doc.span == adapted.span
+        for n_ast, n_cst in zip(ast_doc.nodes, adapted.nodes):
+            _assert_ast_trees_equal(n_ast, n_cst)
