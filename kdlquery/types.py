@@ -31,7 +31,7 @@ _PARSE_ERROR_HINTS: dict[str, str] = {
     "quoted-string/newline": "Quoted strings cannot contain a literal newline. Close the string on "
     'the same line, or use a multiline string: """\n...\n""".',
     "quoted-string/decode": 'Invalid escape sequence in quoted string. KDL2 allows: \\", \\\\, '
-    "\\n, \\r, \\t, \\uXXXX, \\UXXXXXXXX, and whitespace escapes.",
+    "\\n, \\r, \\t, \\b, \\f, \\s, \\u{1-6 hex}, and whitespace escapes.",
     "multiline-string/no-leading-newline": "Multiline string content must start with a newline right after the "
     'opening """: """\n<body>\n""".',
     "multiline-string/unterminated": 'Multiline string missing the closing """.',
@@ -45,14 +45,15 @@ _PARSE_ERROR_HINTS: dict[str, str] = {
     "number/invalid-trailing": "Number literal must be followed by whitespace or a delimiter; an "
     "identifier character is attached.",
     "reserved-bare-identifier": "This identifier is reserved by KDL2 and cannot be used as a bare "
-    "identifier. Quote it as a string if you need it as a value.",
+    "identifier. Prefix with # for keywords (#true, #false, #null, #inf, #-inf, #nan), "
+    'or quote it as a string ("true") if you need literal text.',
     "children-block/unterminated": "{ ... } children block is missing the closing }.",
     "node/multiple-children-blocks": "A KDL node can have at most one children block. Merge them or split "
     "into nested nodes.",
     "expected-eol": "Expected end of node (newline / semicolon / EOF). Likely a missing "
     "separator or an extra token on the same line.",
     "expected-whitespace": "KDL2 requires whitespace between entries. Add a space or newline.",
-    "slashdash/no-children-block": "A trailing slashdash (/) must be immediately followed by a { ... } "
+    "slashdash/no-children-block": "A trailing slashdash (/-) must be immediately followed by a { ... } "
     "children block to omit.",
     "expected-identifier": "Expected an identifier at this position.",
     "expected-value": "Expected a value (string / number / bool / null) at this position.",
