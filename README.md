@@ -402,7 +402,7 @@ Serializer guarantees (KDL 2.0 spec-compliant):
 
 ### Structured parse errors
 
-`KDLParseError` carries a stable machine-readable `code` and an actionable `hint`, so downstream tools can branch on error category instead of regex-matching messages:
+`KDLParseError` carries 1-based source coordinates (`line`, `col`), a human-readable message, a stable machine-readable `code`, and an actionable `hint`, so downstream tools can display precise diagnostics and branch on error category instead of regex-matching messages:
 
 ```python
 from kdlquery import KDLParseError, PARSE_ERROR_CODES, parse
@@ -410,11 +410,21 @@ from kdlquery import KDLParseError, PARSE_ERROR_CODES, parse
 try:
     parse(r'foo re #"(\d+)"')          # missing trailing #
 except KDLParseError as e:
+    str(e)   # "Unterminated raw string: line 1 column 8"
+    e.line   # 1
+    e.col    # 8
     e.code   # "raw-string/unterminated"
-    e.hint   # actionable, non-empty string
+    e.hint   # 'KDL raw strings need a matching trailing # for each leading #. ...'
+
+try:
+    parse("server tls=true")           # KDL 2.0 keywords require # prefix
+except KDLParseError as e:
+    str(e)   # "Reserved identifier 'true' is not valid as a bare identifier in KDL2: line 1 column 12"
+    e.code   # "reserved-bare-identifier"
+    e.hint   # 'This identifier is reserved by KDL2 ... Prefix with # for keywords (#true, ...)'
 ```
 
-`PARSE_ERROR_CODES` (`frozenset[str]`) enumerates all 26 error categories (see `llm.txt` for the full `code → hint` table).
+`PARSE_ERROR_CODES` (`frozenset[str]`) enumerates all 27 error categories (see `llm.txt` for the full `code → hint` table).
 
 ### Low-level CST parser
 

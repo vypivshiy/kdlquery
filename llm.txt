@@ -236,7 +236,7 @@ Codes are path-like, lowercase-kebab, and extensible. Adding a new category = on
 | `node/multiple-children-blocks` | a node may have at most one children block |
 | `expected-eol` | expected newline / semicolon / EOF after node |
 | `expected-whitespace` | KDL2 requires whitespace between entries |
-| `slashdash/no-children-block` | trailing `/` must be followed by a children block |
+| `slashdash/no-children-block` | trailing `/-` must be followed by a children block |
 | `expected-identifier` | expected an identifier at this position |
 | `expected-value` | expected a value (string/number/bool/null) at this position |
 | `expected-token` | unexpected token — parser expected a specific token |
