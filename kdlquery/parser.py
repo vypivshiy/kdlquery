@@ -979,13 +979,7 @@ class KDLLexer:
 
 class KDL2CSTParser:
     def parse(self, source: str) -> CSTDocument:
-        lexer = KDLLexer(source)
-        tokens = lexer.tokenize_raw()
-        builder = CstBuilder()
-        p = _Parser(
-            tokens, source=source, builder=builder, line_starts=lexer._line_starts
-        )
-        return p.parse_document()
+        return _parse_cst_fast(source)
 
 
 def parse(source: str) -> KdlDocument:
@@ -1103,11 +1097,28 @@ class _Parser(Generic[T]):
         else:
             self._line_starts = None
 
+        self._line_idx: int = 0
         self._source_index: _SourceIndex | None = (
             _SourceIndex(source, line_starts)
             if (source is not None and type(self.builder) is AstBuilder)
             else None
         )
+
+    def _pos_from_line_starts(self, ls: list[int], offset: int) -> Position:
+        idx = self._line_idx
+        n = len(ls)
+        if idx < n and ls[idx] <= offset:
+            if idx + 1 >= n or offset < ls[idx + 1]:
+                return _new_tuple(Position, (offset, idx + 1, offset - ls[idx] + 1))
+            idx += 1
+            if idx + 1 >= n or offset < ls[idx + 1]:
+                self._line_idx = idx
+                return _new_tuple(Position, (offset, idx + 1, offset - ls[idx] + 1))
+        idx = bisect_right(ls, offset) - 1
+        if idx < 0:
+            idx = 0
+        self._line_idx = idx
+        return _new_tuple(Position, (offset, idx + 1, offset - ls[idx] + 1))
 
     def _pos(self, offset: int) -> Position:
         ls = self._line_starts
@@ -1120,7 +1131,7 @@ class _Parser(Generic[T]):
                     self._source_index._line_starts = ls
             self._line_starts = ls
         if ls is not None:
-            return offset_to_position(ls, offset)
+            return self._pos_from_line_starts(ls, offset)
         if self._offset_map is not None and offset in self._offset_map:
             return self._offset_map[offset]
         return _new_tuple(Position, (offset, 1, offset + 1))
@@ -1128,11 +1139,11 @@ class _Parser(Generic[T]):
     def _span(self, start_offset: int, end_offset: int) -> Span:
         ls = self._line_starts
         if ls is not None:
-            start_pos = offset_to_position(ls, start_offset)
+            start_pos = self._pos_from_line_starts(ls, start_offset)
             end_pos = (
                 start_pos
                 if end_offset == start_offset
-                else offset_to_position(ls, end_offset)
+                else self._pos_from_line_starts(ls, end_offset)
             )
             return _new_tuple(Span, (start_pos, end_pos))
         start_pos = self._pos(start_offset)
@@ -1295,14 +1306,24 @@ class _Parser(Generic[T]):
                     name_span.end,
                 ),
             )
-            builder.start_node(
-                str(name_tok.value),
-                node_type_raw,
-                start_span,
-                name_raw=name_tok.raw,
-                name_span=name_span,
-                type_span=type_span,
-            )
+            if type(builder) is CstBuilder:
+                builder._start_node_fast(
+                    str(name_tok.value),
+                    name_tok.raw,
+                    name_span,
+                    node_type_raw,
+                    type_span,
+                    start_span,
+                )
+            else:
+                builder.start_node(
+                    str(name_tok.value),
+                    node_type_raw,
+                    start_span,
+                    name_raw=name_tok.raw,
+                    name_span=name_span,
+                    type_span=type_span,
+                )
 
         has_children_block = False
 
@@ -1524,28 +1545,53 @@ class _Parser(Generic[T]):
                 key_span = self._span(key_tok.start_offset, key_tok.end_offset)
                 entry_span = _new_tuple(Span, (key_span.start, val_span.end))
 
-            builder.add_prop(
-                str(key_tok.value),
-                val,
-                val_type_raw,
-                entry_span,
-                key_raw=key_tok.raw,
-                key_span=key_span,
-                value_raw=val_raw,
-                value_span=val_span,
-                type_span=type_span,
-                is_bare_ident=is_bare_ident,
-            )
+            if type(builder) is CstBuilder:
+                builder._add_prop_fast(
+                    str(key_tok.value),
+                    key_tok.raw,
+                    key_span,
+                    val,
+                    val_raw,
+                    val_span,
+                    val_type_raw,
+                    type_span,
+                    is_bare_ident,
+                    entry_span,
+                )
+            else:
+                builder.add_prop(
+                    str(key_tok.value),
+                    val,
+                    val_type_raw,
+                    entry_span,
+                    key_raw=key_tok.raw,
+                    key_span=key_span,
+                    value_raw=val_raw,
+                    value_span=val_span,
+                    type_span=type_span,
+                    is_bare_ident=is_bare_ident,
+                )
         else:
-            builder.add_arg(
-                val,
-                val_type_raw,
-                val_span,
-                raw=val_raw,
-                value_span=val_span,
-                type_span=type_span,
-                is_bare_ident=is_bare_ident,
-            )
+            if type(builder) is CstBuilder:
+                builder._add_arg_fast(
+                    val,
+                    val_raw,
+                    val_span,
+                    val_type_raw,
+                    type_span,
+                    is_bare_ident,
+                    val_span,
+                )
+            else:
+                builder.add_arg(
+                    val,
+                    val_type_raw,
+                    val_span,
+                    raw=val_raw,
+                    value_span=val_span,
+                    type_span=type_span,
+                    is_bare_ident=is_bare_ident,
+                )
 
         return val_tok.end_offset
 
@@ -1671,6 +1717,7 @@ class _Parser(Generic[T]):
         return self._error_tok(self._peek(), message, code=code)
 
 
+from ._fast_cst_parser import parse_cst_fast as _parse_cst_fast  # noqa: E402
 from ._fast_parser import parse_fast as _parse_fast  # noqa: E402
 
 __all__ = [
