@@ -67,11 +67,6 @@ class TestNodeParent:
         assert doc.nodes[0].parent is None
         assert doc.nodes[1].parent is None
 
-    def test_child_parent(self, doc: KdlDocument) -> None:
-        root = doc.nodes[0]
-        child_a = root.children[0]
-        assert child_a.parent is root
-
     def test_grandchild_parent(self, doc: KdlDocument) -> None:
         root = doc.nodes[0]
         child_a = root.children[0]

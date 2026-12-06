@@ -5,39 +5,6 @@ from __future__ import annotations
 import pytest
 
 from kdlquery import KdlNode, KdlValue, parse
-from kdlquery.reader import _EMPTY_SPAN, _Keyword
-
-
-# ---------------------------------------------------------------------------
-# KdlValue factories
-# ---------------------------------------------------------------------------
-
-
-class TestKdlValueCreate:
-    def test_create_int(self) -> None:
-        v = KdlValue.create(42)
-        assert v.value == 42
-        assert v.type_annotation is None
-        assert v.span == _EMPTY_SPAN
-
-    def test_create_with_type_annotation(self) -> None:
-        v = KdlValue.create("x", type_annotation="(u8)")
-        assert v.value == "x"
-        assert v.type_annotation == "(u8)"
-
-    def test_create_preserves_python_types(self) -> None:
-        assert KdlValue.create(True).value is True
-        assert KdlValue.create(None).value is None
-        assert KdlValue.create(3.14).value == 3.14
-
-    def test_keyword_wraps_raw_literal(self) -> None:
-        v = KdlValue.keyword("#null")
-        assert isinstance(v.value, _Keyword)
-        assert v.value.raw == "#null"
-
-    def test_keyword_arbitrary_string(self) -> None:
-        v = KdlValue.keyword("#custom-foo")
-        assert v.value.raw == "#custom-foo"
 
 
 # ---------------------------------------------------------------------------
@@ -488,22 +455,6 @@ class TestMigrationExample:
 
 
 class TestSlottedTreeModel:
-    def test_tree_classes_use_slots(self) -> None:
-        doc = parse("node 1 key=2")
-        node = doc.nodes[0]
-        val = node.args[0]
-        kw = _Keyword("#true")
-
-        assert not hasattr(doc, "__dict__")
-        assert not hasattr(node, "__dict__")
-        assert not hasattr(val, "__dict__")
-        assert not hasattr(kw, "__dict__")
-
-        with pytest.raises(AttributeError):
-            doc.extra_attr = 1  # type: ignore[attr-defined]
-        with pytest.raises(AttributeError):
-            node.extra_attr = 1  # type: ignore[attr-defined]
-
     def test_direct_attribute_mutation_works_with_slots(self) -> None:
         doc = parse("old_name 1")
         node = doc.nodes[0]

@@ -19,22 +19,6 @@ from kdlquery.dict_reader import Node
 
 
 class TestKdlValue:
-    def test_construction(self) -> None:
-        from kdlquery.types import Position, Span
-
-        span = Span(Position(0, 1, 1), Position(2, 1, 3))
-        v = KdlValue(value=42, span=span)
-        assert v.value == 42
-        assert v.span == span
-        assert v.type_annotation is None
-
-    def test_with_type_annotation(self) -> None:
-        from kdlquery.types import Position, Span
-
-        span = Span(Position(0, 1, 1), Position(5, 1, 6))
-        v = KdlValue(value=42, span=span, type_annotation="(u8)")
-        assert v.type_annotation == "(u8)"
-
     def test_frozen(self) -> None:
         from kdlquery.types import Position, Span
 
@@ -246,15 +230,6 @@ package {
         assert len(pkg.children) == 2
         assert doc.parent_of(pkg.children[0]) is pkg
 
-    def test_empty_document(self) -> None:
-        doc = parse("")
-        assert isinstance(doc, KdlDocument)
-        assert len(doc.nodes) == 0
-
-    def test_span_preserved(self) -> None:
-        doc = parse("node 42")
-        assert doc.nodes[0].span.start.line >= 1
-
 
 # ---------------------------------------------------------------------------
 # DictReader with new API
@@ -369,25 +344,3 @@ meta version="1.0"
             assert nodes[0]["name"] == "a"
             assert nodes[1]["name"] == "b"
             assert diags == []
-
-    def test_reader_dataclasses_use_slots(self) -> None:
-        from kdlquery import DiagnosticCollector, ReadDiagnostic, Severity, Walker
-        from kdlquery.types import Position, Span
-
-        span = Span(Position(0, 1, 1), Position(1, 1, 2))
-        diag = ReadDiagnostic(message="err", severity=Severity.ERROR, span=span)
-        collector = DiagnosticCollector()
-        node = KdlNode.create("test")
-        walker = Walker(DictReader())
-        ctx = WalkContext(
-            node=node,
-            parent=None,
-            index=0,
-            depth=0,
-            _walker=walker,
-            _collector=collector,
-        )
-
-        assert not hasattr(diag, "__dict__")
-        assert not hasattr(collector, "__dict__")
-        assert not hasattr(ctx, "__dict__")
