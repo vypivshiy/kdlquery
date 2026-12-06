@@ -1009,13 +1009,7 @@ def parse(source: str) -> KdlDocument:
         KDLParseError: If ``source`` violates KDL 2.0 syntax (inspect
             ``err.code`` and ``err.hint`` for structured diagnostics).
     """
-    lexer = KDLLexer(source)
-    tokens = lexer.tokenize_raw()
-    builder = AstBuilder()
-    p = _Parser(
-        tokens, source=source, builder=builder, line_starts=lexer._line_starts_cache
-    )
-    return p.parse_document()
+    return _parse_fast(source)
 
 
 T = TypeVar("T")
@@ -1676,6 +1670,8 @@ class _Parser(Generic[T]):
     def _error_here(self, message: str, *, code: str = "") -> KDLParseError:
         return self._error_tok(self._peek(), message, code=code)
 
+
+from ._fast_parser import parse_fast as _parse_fast  # noqa: E402
 
 __all__ = [
     "AstBuilder",
