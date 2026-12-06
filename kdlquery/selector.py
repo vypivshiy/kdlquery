@@ -195,9 +195,7 @@ class SelectorLexer:
             if self._i >= len(self._src):
                 break
             ch = self._src[self._i]
-            tok = self._next(ch)
-            if tok is not None:
-                tokens.append(tok)
+            tokens.append(self._next(ch))
         tokens.append(_Tok(_TokType.EOF, "", None))
         return tokens
 
@@ -205,7 +203,7 @@ class SelectorLexer:
         while self._i < len(self._src) and self._src[self._i] in " \t":
             self._i += 1
 
-    def _next(self, ch: str) -> _Tok | None:
+    def _next(self, ch: str) -> _Tok:
         if ch == "(":
             self._i += 1
             return _Tok(_TokType.LPAREN, "(", None)
@@ -452,9 +450,7 @@ class SelectorParser:
                 f"Expected type annotation identifier or string, got '{tok.raw}'"
             )
         self._expect(_TokType.RPAREN)
-        norm = _normalize_type_annotation(f"({tok.value})")
-        assert norm is not None
-        return norm
+        return _normalize_type_annotation(f"({tok.value})")
 
     def _filter(self) -> AttributeFilter:
         self._expect(_TokType.LBRACKET)
@@ -667,9 +663,7 @@ class SelectorParser:
 
 
 @functools.lru_cache(maxsize=512)
-def _normalize_type_annotation(ann: str | None) -> str | None:
-    if ann is None:
-        return None
+def _normalize_type_annotation(ann: str) -> str:
     s = ann.strip()
     while len(s) >= 2 and s.startswith("(") and s.endswith(")"):
         s = s[1:-1].strip()
@@ -831,12 +825,10 @@ class SelectorMatcher:
                     return True
             return False
         if isinstance(filt.key, int):
-            return self._match_arg(node, filt)
-        return self._match_prop(node, filt)
+            return self._match_arg(node, filt.key, filt)
+        return self._match_prop(node, filt.key, filt)
 
-    def _match_prop(self, node: KdlNode, filt: AttributeFilter) -> bool:
-        key = filt.key
-        assert isinstance(key, str)
+    def _match_prop(self, node: KdlNode, key: str, filt: AttributeFilter) -> bool:
         if key not in node.properties:
             return False
         kv = node.properties[key]
@@ -848,9 +840,7 @@ class SelectorMatcher:
             return True
         return self._compare(kv.value, filt.op, filt.value)
 
-    def _match_arg(self, node: KdlNode, filt: AttributeFilter) -> bool:
-        idx = filt.key
-        assert isinstance(idx, int)
+    def _match_arg(self, node: KdlNode, idx: int, filt: AttributeFilter) -> bool:
         if idx < 0 or idx >= len(node.args):
             return False
         kv = node.args[idx]

@@ -5,12 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ._fast_parser import parse_fast as _parse_fast
-from ._syntax import (
-    _build_line_starts,
-    _decode_escape_body,
-    _offset_to_position,
-    offset_to_position,
-)
+from ._syntax import offset_to_position
 from .types import (
     CSTArgEntry,
     CSTDocument,
@@ -73,9 +68,6 @@ __all__ = [
     "KDLParseError",
     "Position",
     "Span",
-    "_build_line_starts",
-    "_decode_escape_body",
-    "_offset_to_position",
     "offset_to_position",
     "parse",
 ]

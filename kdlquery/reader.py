@@ -410,7 +410,7 @@ class KdlNode:
     _end_offset: int
     _source_index: _SourceIndex | None
     parent: KdlNode | None
-    _document: Any
+    _document: KdlDocument | None
 
     def __init__(
         self,
@@ -768,7 +768,7 @@ class KdlNode:
     @property
     def document(self) -> KdlDocument | None:
         """Return the owning :class:`KdlDocument`, if any."""
-        return self._document  # type: ignore[no-any-return]
+        return self._document
 
     def depth(self) -> int:
         """Return the depth of this node in the tree.
@@ -808,7 +808,7 @@ class KdlNode:
         if self.parent is not None:
             return self.parent.children
         if self._document is not None:
-            return self._document.nodes  # type: ignore[no-any-return]
+            return self._document.nodes
         return [self]
 
     def iter_descendants(self) -> Iterator[KdlNode]:

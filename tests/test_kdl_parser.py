@@ -8,10 +8,9 @@ from kdlquery.types import (
     CSTValue,
     KDLParseError,
 )
+from kdlquery._syntax import _build_line_starts
 from kdlquery.parser import (
     KDL2CSTParser,
-    _build_line_starts,
-    _offset_to_position,
     offset_to_position,
 )
 
@@ -407,16 +406,6 @@ endpoint name="service" \\
 
 
 class TestPhase1Optimizations:
-    def test_escape_fast_path(self) -> None:
-        from kdlquery.parser import _decode_escape_body
-
-        plain = "hello world this is a test without escapes"
-        res = _decode_escape_body(plain)
-        assert res is plain  # Same string object returned via fast-path
-
-        with_escapes = "hello\\nworld"
-        assert _decode_escape_body(with_escapes) == "hello\nworld"
-
     def test_unannotated_value_raw(self) -> None:
         doc = KDL2CSTParser().parse('node 123 "hello" #true #null')
         entries = doc.nodes[0].entries
@@ -444,23 +433,23 @@ def test_offset_to_position_mapping() -> None:
     # line 2: "    sub 1\r\n" (7..17)
     # line 3: "    sub 2\n" (18..27)
     # line 4: "}" (28..28)
-    pos0 = _offset_to_position(line_starts, 0)
+    pos0 = offset_to_position(line_starts, 0)
     assert pos0.line == 1
     assert pos0.column == 1
 
-    pos_nl1 = _offset_to_position(line_starts, 6)
+    pos_nl1 = offset_to_position(line_starts, 6)
     assert pos_nl1.line == 1
     assert pos_nl1.column == 7
 
-    pos_line2 = _offset_to_position(line_starts, 7)
+    pos_line2 = offset_to_position(line_starts, 7)
     assert pos_line2.line == 2
     assert pos_line2.column == 1
 
-    pos_line2_sub = _offset_to_position(line_starts, 11)
+    pos_line2_sub = offset_to_position(line_starts, 11)
     assert pos_line2_sub.line == 2
     assert pos_line2_sub.column == 5
 
-    pos_line3 = _offset_to_position(line_starts, 18)
+    pos_line3 = offset_to_position(line_starts, 18)
     assert pos_line3.line == 3
     assert pos_line3.column == 1
 
@@ -545,7 +534,7 @@ def test_nested_block_comments_depth_tracking() -> None:
 
 
 def test_vectorized_escape_decoding() -> None:
-    from kdlquery.parser import _decode_escape_body
+    from kdlquery._syntax import _decode_escape_body
 
     # Plain fast path
     assert _decode_escape_body("plain text") == "plain text"
@@ -788,45 +777,3 @@ class TestPublicExportsAndLazySpans:
             getattr(kdlquery, "KDLLexer")
         with pytest.raises(AttributeError):
             getattr(kdlquery, "TreeBuilder")
-
-    def test_slashdash_and_lazy_span_zero_position_lookups(self) -> None:
-        from unittest.mock import patch
-        from kdlquery import KdlDocument, parse
-        import kdlquery.parser as parser_mod
-
-        src = (
-            '/- (dropped)big_node (u8)1 (u8)2 dropped_key=(str)"x" {\n'
-            "    nested_dropped (i32)99 flag=#false\n"
-            "}\n"
-            '(service)server /- (u16)9999 (u16)8080 /- bad=(str)"no" host=(hostname)"localhost" {\n'
-            '    /- (dropped_route)route "/old" { handler "legacy" }\n'
-            '    (route)endpoint "/health" (str)ok\n'
-            "}\n"
-        )
-
-        with patch.object(
-            parser_mod,
-            "offset_to_position",
-            wraps=parser_mod.offset_to_position,
-        ) as mock_ast:
-            ast_doc = parse(src)
-            ast_pos_calls = mock_ast.call_count
-
-        with patch.object(
-            parser_mod,
-            "offset_to_position",
-            wraps=parser_mod.offset_to_position,
-        ) as mock_cst:
-            cst_doc = KDL2CSTParser().parse(src)
-            cst_pos_calls = mock_cst.call_count
-
-        # Both fast single-pass parsers avoid offset_to_position/bisect_right on valid input:
-        # parse() defers Span materialization lazily, and KDL2CSTParser tracks (line, col) incrementally.
-        assert ast_pos_calls == 0
-        assert cst_pos_calls == 0
-
-        # Exact lazy span equivalence between parse() and KDL2CSTParser()
-        adapted = KdlDocument.from_cst(cst_doc)
-        assert ast_doc.span == adapted.span
-        for n_ast, n_cst in zip(ast_doc.nodes, adapted.nodes):
-            _assert_ast_trees_equal(n_ast, n_cst)

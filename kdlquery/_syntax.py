@@ -64,15 +64,12 @@ def offset_to_position(line_starts: list[int], offset: int) -> Position:
     )
 
 
-_offset_to_position = offset_to_position
-
-
 def _validate_source(source: str) -> None:
     m = _DISALLOWED_RE.search(source)
     bom_offset = source.find("\ufeff", 1)
 
     if bom_offset != -1 and (m is None or bom_offset < m.start()):
-        pos = _offset_to_position(_build_line_starts(source), bom_offset)
+        pos = offset_to_position(_build_line_starts(source), bom_offset)
         raise KDLParseError(
             "Disallowed literal BOM U+FEFF outside document start",
             line=pos.line,
@@ -82,7 +79,7 @@ def _validate_source(source: str) -> None:
 
     if m is not None:
         offset = m.start()
-        pos = _offset_to_position(_build_line_starts(source), offset)
+        pos = offset_to_position(_build_line_starts(source), offset)
         cp = ord(source[offset])
         if 0xD800 <= cp <= 0xDFFF:
             raise KDLParseError(
@@ -98,23 +95,13 @@ def _validate_source(source: str) -> None:
                 col=pos.column,
                 code="control-codepoint",
             )
-        if (
-            (0x200E <= cp <= 0x200F)
-            or (0x202A <= cp <= 0x202E)
-            or (0x2066 <= cp <= 0x2069)
-        ):
+        else:
             raise KDLParseError(
                 f"Disallowed direction-control code point U+{cp:04X}",
                 line=pos.line,
                 col=pos.column,
                 code="direction-control-codepoint",
             )
-        raise KDLParseError(
-            f"Disallowed code point U+{cp:04X}",
-            line=pos.line,
-            col=pos.column,
-            code="control-codepoint",
-        )
 
 
 def _parse_int_like(raw: str, base: int) -> int:
@@ -245,9 +232,7 @@ def _extract_prefix_from_closing_raw(raw: str) -> str:
     return prefix
 
 
-def _multiline_extract_prefix(
-    lines: list[str], *, is_raw: bool
-) -> tuple[str, list[str]]:
+def _multiline_extract_prefix(lines: list[str]) -> tuple[str, list[str]]:
     """Return (prefix, content_lines) from the split lines of a multiline string body.
 
     The closing-delimiter's indentation defines the required prefix.
@@ -259,7 +244,7 @@ def _multiline_extract_prefix(
       content before that ``\\`` concatenated with the last line.  If that combined
       text is not purely whitespace, a ValueError is raised.
     """
-    if not is_raw and len(lines) >= 2:
+    if len(lines) >= 2:
         n = _count_trailing_backslashes(lines[-2])
         if n % 2 == 1:
             effective_closing = lines[-2][:-1] + lines[-1]
@@ -311,7 +296,7 @@ def _decode_multiline(content: str, *, is_raw: bool = False) -> str:
     has_backslash = "\\" in text
 
     if not is_raw and has_backslash:
-        prefix, content_lines = _multiline_extract_prefix(lines, is_raw=False)
+        prefix, content_lines = _multiline_extract_prefix(lines)
         logical_lines = _multiline_resolve_esclines(content_lines)
     else:
         closing_raw = lines[-1]

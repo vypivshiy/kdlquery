@@ -214,7 +214,9 @@ def _make_emitter(
 
     # Pre-cache indentation strings for common depths (0..31)
     indents: tuple[str, ...] | list[str] = (
-        _DEFAULT_INDENTS if indent_str == "    " else [indent_str * i for i in range(32)]
+        _DEFAULT_INDENTS
+        if indent_str == "    "
+        else [indent_str * i for i in range(32)]
     )
 
     def _emit_line(node: "KdlNode", depth: int) -> None:
@@ -233,7 +235,9 @@ def _make_emitter(
 
         node_ta = node.type_annotation
         if depth:
-            out_append(f"{prefix}{node_ta} {name_str}" if node_ta else f"{prefix}{name_str}")
+            out_append(
+                f"{prefix}{node_ta} {name_str}" if node_ta else f"{prefix}{name_str}"
+            )
         else:
             out_append(f"{node_ta} {name_str}" if node_ta else name_str)
 
@@ -266,7 +270,9 @@ def _make_emitter(
                     if isfinite(raw):
                         out_append(f" {ta} {raw!r}" if ta else f" {raw!r}")
                     else:
-                        body = "#nan" if raw != raw else ("#inf" if raw > 0 else "#-inf")
+                        body = (
+                            "#nan" if raw != raw else ("#inf" if raw > 0 else "#-inf")
+                        )
                         out_append(f" {ta} {body}" if ta else f" {body}")
                 else:
                     body = serialize_raw_value(raw, val_depth, indent_str)
@@ -276,7 +282,9 @@ def _make_emitter(
         if props:
             for key, val in props.items():
                 key_str = (
-                    key if (key in bare_true or is_bare_ident(key)) else escape_quoted(key)
+                    key
+                    if (key in bare_true or is_bare_ident(key))
+                    else escape_quoted(key)
                 )
                 raw = val.value
                 ta = val.type_annotation
@@ -288,13 +296,17 @@ def _make_emitter(
                         body = serialize_multiline(raw, val_depth, indent_str)
                     else:
                         body = escape_quoted(raw)
-                    out_append(f" {key_str}={ta} {body}" if ta else f" {key_str}={body}")
+                    out_append(
+                        f" {key_str}={ta} {body}" if ta else f" {key_str}={body}"
+                    )
                 elif t is _int:
                     out_append(f" {key_str}={ta} {raw}" if ta else f" {key_str}={raw}")
                 elif t is _bool:
                     if ta:
                         out_append(
-                            f" {key_str}={ta} #true" if raw else f" {key_str}={ta} #false"
+                            f" {key_str}={ta} #true"
+                            if raw
+                            else f" {key_str}={ta} #false"
                         )
                     else:
                         out_append(f" {key_str}=#true" if raw else f" {key_str}=#false")
@@ -306,7 +318,9 @@ def _make_emitter(
                             f" {key_str}={ta} {raw!r}" if ta else f" {key_str}={raw!r}"
                         )
                     else:
-                        body = "#nan" if raw != raw else ("#inf" if raw > 0 else "#-inf")
+                        body = (
+                            "#nan" if raw != raw else ("#inf" if raw > 0 else "#-inf")
+                        )
                         out_append(
                             f" {key_str}={ta} {body}" if ta else f" {key_str}={body}"
                         )
@@ -327,33 +341,6 @@ def _make_emitter(
         out_append(f"{prefix}}}\n")
 
     return _emit_line
-
-
-def _serialize_node(
-    node: "KdlNode",
-    depth: int,
-    indent_str: str,
-    *,
-    force_children_block: bool,
-) -> str:
-    """Render a single KdlNode (no trailing newline)."""
-    out: list[str] = []
-    emit = _make_emitter(indent_str, out)
-    emit(node, depth)
-    # Strip leading indent from the root node head (when depth > 0)
-    if depth and out:
-        prefix = indent_str * depth
-        if out[0].startswith(prefix):
-            out[0] = out[0][len(prefix) :]
-    # Strip the single trailing newline and honor force_children_block
-    if not node.children:
-        if force_children_block:
-            out[-1] = " {}"
-        else:
-            out.pop()
-    else:
-        out[-1] = out[-1][:-1]
-    return "".join(out)
 
 
 def node_to_kdl(
@@ -377,12 +364,23 @@ def node_to_kdl(
     Returns:
         KDL 2.0 representation of the node (no trailing newline).
     """
-    return _serialize_node(
-        node,
-        indent,
-        indent_str,
-        force_children_block=force_children_block,
-    )
+    out: list[str] = []
+    emit = _make_emitter(indent_str, out)
+    emit(node, indent)
+    # Strip leading indent from the root node head (when indent > 0)
+    if indent and out:
+        prefix = indent_str * indent
+        if out[0].startswith(prefix):
+            out[0] = out[0][len(prefix) :]
+    # Strip the single trailing newline and honor force_children_block
+    if not node.children:
+        if force_children_block:
+            out[-1] = " {}"
+        else:
+            out.pop()
+    else:
+        out[-1] = out[-1][:-1]
+    return "".join(out)
 
 
 def doc_to_kdl(doc: "KdlDocument", *, indent_str: str = "    ") -> str:
