@@ -47,7 +47,7 @@ _SIMPLE_ESCAPES: dict[str, str] = {
 }
 
 _NEEDS_ESCAPE_RE = re.compile(
-    r'[\x00-\x1f"\\\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff\ud800-\udfff]'
+    r'[\x00-\x1f"\\\x7f\u0085\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]'
 )
 
 _NON_BARE_IDENT_CHARS = (
