@@ -2,9 +2,11 @@
 
 A pure Python [KDL 2.0](https://kdl.dev/spec) parser with a CSS3-like selector API.
 
-`kdlquery` provides a mutable node tree with parent/sibling navigation and a low-level CST parser. It includes a CSS3-like selector engine for querying nodes, a Reader API for transforming documents into Python objects with source-span diagnostics, and a spec-compliant serializer for emitting KDL 2.0 text from any tree.
+`kdlquery` provides a mutable node tree with parent/sibling navigation, exact source spans (`Span` / `Position`) on every document, node, and value, and a low-level CST parser. It includes a CSS3-like selector engine for querying nodes, a Reader API for transforming documents into Python objects with source-span diagnostics, and a spec-compliant serializer for emitting KDL 2.0 text from any tree.
 
-Designed as a foundation for building DSLs — KDL is a good fit for configuration, schemas, and structured data. The parser and selector API together cover the common cases of parsing, validating, and linting KDL documents.
+Designed as a foundation for building DSLs — KDL is a good fit for configuration, schemas, and structured data. The parser, source spans, and selector API together cover the common cases of parsing, validating, and linting KDL documents.
+
+Type annotations (such as `(u16)`, `(date-time)`, `(regex)`) are preserved verbatim on nodes and values (`type_annotation`) and queryable via selectors, but KDL 2.0 [§3.8 reserved type annotations](https://kdl.dev/spec/#section-3.8) are not automatically coerced into specialized Python types (handle domain-specific conversion in a `Reader` if needed).
 
 Parser test cases are borrowed from the [official KDL test suite](https://github.com/kdl-org/kdl/tree/main/tests/test_cases).
 
@@ -20,7 +22,7 @@ Synthetic KDL 2.0 benchmark (nested blocks, type annotations, properties, positi
 | [`ckdl`](https://github.com/tjol/ckdl) `1.0` | C11 extension (v2 + v1) | 0.25 ms (`20.7 MB/s`) | 4.75 ms (`20.2 MB/s`) | 24.91 ms (`19.2 MB/s`) | 2.47 ms (`38.8 MB/s`) |
 
 >[!NOTE]
-> `kdlquery` is pure Python with zero native C/Rust extensions and targets KDL 2.0 only (no KDL 1.0 fallback). `parse()` wires `parent`/`document` back-references and lazy source spans on every node/value; `KDL2CSTParser` eagerly builds exact source spans for every raw entry. Reproduce locally with `uv run --no-project --python 3.12 --with-editable . --with kdl-py --with ckdl python benchmarks/compare.py`.
+> `parse()` wires `parent`/`document` back-references and lazy source spans; `KDL2CSTParser` eagerly builds spans for every raw entry. See [benchmarks/README.md](benchmarks/README.md) for full workloads (Unicode, multiline/raw strings, deep nesting, slashdash, fail syntax, cold start) or run `benchmarks/compare.py`.
 
 ## Requirements
 
